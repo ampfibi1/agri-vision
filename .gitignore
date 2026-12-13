@@ -1,0 +1,37 @@
+# Dependencies
+node_modules/
+*/node_modules/
+
+# Environment & secrets (never commit real API keys!)
+.env
+.env.local
+.env.*.local
+server/.env
+client/.env
+client/.env.local
+
+# Build outputs
+dist/
+client/dist/
+server/dist/
+*.tsbuildinfo
+
+# Capacitor / Android build artifacts
+android/app/build/
+android/.gradle/
+android/local.properties
+android/app/release/*.apk
+android/app/debug/*.apk
+*.apk
+*.aab
+*.keystore
+*.jks
+
+# Logs & OS
+logs/
+*.log
+npm-debug.log*
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

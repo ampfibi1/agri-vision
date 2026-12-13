@@ -1,0 +1,15 @@
+{
+  "name": "agri-vision",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Agri-Vision (কৃষি ভিশন) — Real-time Gemini Live video & voice crop doctor for Bangladeshi farmers",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "npm --prefix client run build",
+    "test": "npm --prefix server test",
+    "cap:sync": "npm --prefix client run build && npm --prefix client run cap:sync"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}
