@@ -1,0 +1,88 @@
+# কৃষি ভিশন | Agri-Vision
+
+**Real-time Gemini Live video and voice crop advisor built for Bangladeshi farmers — zero login required.**
+
+Farmers open the app, point their phone camera at a rice, tomato, potato, brinjal, chili, mango, or jute plant, and speak naturally in **Bangla (বাংলা)** (or English) to get instant spoken guidance, structured diagnosis cards, organic/local remedies, and Upazila Agriculture Office / Krishi Call Center (`16123`) referral when needed.
+
+---
+
+## Download Mobile App (Android APK)
+
+[![Download Agri-Vision APK](https://img.shields.io/badge/Download_Android_App-agri--vision.apk-1F6B3B?style=for-the-badge&logo=android&logoColor=white)](https://github.com/ampfibi1/agri-vision/releases/latest/download/agri-vision.apk)
+
+### Install on Your Phone in 3 Steps
+1. Tap the **Download Android App (`agri-vision.apk`)** button above (from [GitHub Releases](https://github.com/ampfibi1/agri-vision/releases/latest)).
+2. Open the downloaded `agri-vision.apk` file and allow installation from your browser if prompted.
+3. Open **Agri-Vision**, allow **Camera** and **Microphone** permissions, and tap **ভিডিও ও কথা শুরু করুন** — no account or login needed.
+
+---
+
+## Core Capabilities
+
+- **Zero-Login Farmer Experience**: Launches directly into the live crop camera and Bangla voice interface.
+- **Real-Time Live Video & Voice (`gemini-4-live`)**: Streams 1 FPS crop video frames and 16 kHz PCM microphone audio over Gemini Multimodal Live WebSockets (`BidiGenerateContent`) with instant Bangla spoken responses and live captions.
+- **Snap & Diagnose Advisory Cards (`gemini-3.8-flash`)**: Generates a structured **রোগ নির্ণয় পত্র** containing crop identification, severity level, observed symptoms, immediate steps for today, organic & locally available Bangladesh remedies, prevention tips, and one-tap **Krishi Call Center (`16123`)** call support.
+- **Bangladeshi Crop Presets & Offline History**: Quick crop focus for ধান (Rice), টমেটো (Tomato), আলু (Potato), বেগুন (Brinjal), মরিচ (Chili), লাউ ও শসা (Gourd/Cucumber), আম (Mango), and পাট (Jute), plus local scan history stored on-device.
+
+---
+
+## Architecture & Tech Stack
+
+| Layer | Technology | Purpose |
+| :--- | :--- | :--- |
+| **Mobile & Web UI** | React 19, Vite, TypeScript, Tailwind CSS, Capacitor 7 | Bangla-first camera, AudioWorklet voice capture, PWA, and Android APK wrapper |
+| **AI Live Streaming** | `@google/genai` (`gemini-4-live`) | Bidirectional audio + video WebSocket streaming with `v1alpha` ephemeral tokens |
+| **Snapshot Diagnosis** | `@google/genai` (`gemini-3.8-flash` + fallback) | Structured JSON diagnosis cards and low-bandwidth text/image Q&A |
+| **Backend Relay** | Node.js, Express 4 | Keeps `GEMINI_API_KEY` off the public repo, mints ephemeral tokens, serves static web build |
+| **APK Build & CI** | GitHub Actions (`release-apk.yml`, `ci.yml`) | Runs tests, builds Vite + Capacitor Android project, and publishes `agri-vision.apk` to Releases |
+
+---
+
+## Git Branching Workflow
+
+This repository follows a structured branching model:
+- `main` — Production-ready code; triggers automated Android APK builds & GitHub Releases.
+- `develop` — Integration branch where reviewed feature branches merge (`--no-ff`).
+- `feat/backend-gemini-live` — Express API (`/api/health`, `/api/live-token`, `/api/diagnose`, `/api/ask`) and automated tests.
+- `feat/bangla-live-ui` — React/Vite Bangla UI, AudioWorklet PCM streamer, live captions, and history.
+- `feat/android-capacitor-release` — Capacitor Android native project, media permissions, Docker/Render config, and GitHub Actions APK pipeline.
+- `docs/readme-download-guide` — Exhibition documentation and one-click APK download link.
+
+---
+
+## Running Locally & At Exhibitions
+
+### 1. Configure Environment
+```bash
+cp .env.example .env
+```
+Add your Google Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey) inside `.env`:
+```env
+GEMINI_API_KEY=your_gemini_api_key_here
+PORT=3001
+```
+
+### 2. Install Dependencies
+```bash
+npm --prefix server install
+npm --prefix client install
+```
+
+### 3. Boot Backend & Frontend
+```bash
+npm run dev
+```
+- Frontend dev server: `http://localhost:5173`
+- Backend API server: `http://localhost:3001`
+
+### 4. Production Single-Server Boot (serves built UI + API)
+```bash
+npm run build
+npm --prefix server start
+```
+
+### 5. Automated Android APK Releases on GitHub
+Push to `main` (or trigger **Actions -> Build & Release Android APK**). Optionally configure GitHub Repository Secrets under **Settings -> Secrets and variables -> Actions**:
+- `VITE_API_BASE_URL` — URL of your deployed `server/` (for example via `render.yaml` or `Dockerfile`), so downloaded APKs connect automatically with zero setup.
+- `GEMINI_API_KEY` *(optional)* — Only if building a private standalone exhibition APK without a backend server.
+- Exhibitors can also tap the subtle gear icon in the top-right header of the app to point an already-installed APK to a local laptop server (`http://<laptop-ip>:3001`) or enter a temporary demo key on the spot.

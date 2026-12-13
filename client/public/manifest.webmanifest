@@ -1,0 +1,18 @@
+{
+  "name": "কৃষি ভিশন | Agri-Vision",
+  "short_name": "Agri-Vision",
+  "description": "বাংলাদেশের কৃষকদের জন্য সরাসরি ভিডিও ও কথা বলার মাধ্যমে ফসলের রোগ নির্ণয় অ্যাপ",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#F7F6F2",
+  "theme_color": "#1F6B3B",
+  "orientation": "portrait",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

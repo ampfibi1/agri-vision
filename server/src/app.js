@@ -1,0 +1,291 @@
+import express from 'express';
+import cors from 'cors';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { GoogleGenAI, Modality } from '@google/genai';
+import {
+  AGRI_VISION_SYSTEM_INSTRUCTION,
+  DIAGNOSIS_JSON_SCHEMA,
+  buildSnapshotPrompt
+} from './prompts.js';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DEFAULT_CLIENT_DIST = path.resolve(__dirname, '../../client/dist');
+
+function stripDataUrlPrefix(base64OrDataUrl = '') {
+  const trimmed = String(base64OrDataUrl).trim();
+  const commaIdx = trimmed.indexOf(',');
+  if (trimmed.startsWith('data:') && commaIdx !== -1) {
+    return trimmed.slice(commaIdx + 1);
+  }
+  return trimmed;
+}
+
+function defaultCreateAiClient(apiKey, apiVersion) {
+  return new GoogleGenAI({
+    apiKey,
+    ...(apiVersion ? { httpOptions: { apiVersion } } : {})
+  });
+}
+
+function isModelNotFoundError(err) {
+  const msg = String(err?.message || err || '').toLowerCase();
+  return msg.includes('not found') || msg.includes('is not supported') || err?.status === 404;
+}
+
+export function createApp({
+  config,
+  createAiClient = defaultCreateAiClient,
+  clientDistPath = DEFAULT_CLIENT_DIST
+}) {
+  const app = express();
+
+  app.use(
+    cors({
+      origin: config.allowedOrigin === '*' ? true : config.allowedOrigin.split(',').map((s) => s.trim()),
+      methods: ['GET', 'POST', 'OPTIONS']
+    })
+  );
+  app.use(express.json({ limit: '12mb' }));
+
+  app.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      service: 'agri-vision-server',
+      geminiConfigured: Boolean(config.geminiApiKey),
+      liveModel: config.liveModel,
+      diagnoseModel: config.diagnoseModel,
+      timestamp: new Date().toISOString()
+    });
+  });
+
+  app.post('/api/live-token', async (req, res) => {
+    if (!config.geminiApiKey) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server.',
+        code: 'MISSING_API_KEY'
+      });
+    }
+
+    try {
+      const language = req.body?.language === 'en' ? 'en' : 'bn';
+      const cropHint = typeof req.body?.cropHint === 'string' ? req.body.cropHint.slice(0, 80).trim() : '';
+      const model =
+        typeof req.body?.model === 'string' && req.body.model.trim()
+          ? req.body.model.trim()
+          : config.liveModel;
+
+      const ai = createAiClient(config.geminiApiKey, 'v1alpha');
+      const expireTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
+      const newSessionExpireTime = new Date(Date.now() + 2 * 60 * 1000).toISOString();
+
+      const extraContext = [
+        language === 'en'
+          ? 'The farmer prefers English responses unless they speak Bangla.'
+          : 'The farmer prefers Bangladeshi Bangla responses unless they speak English.',
+        cropHint ? `Selected crop focus: ${cropHint}.` : ''
+      ]
+        .filter(Boolean)
+        .join(' ');
+
+      const tokenResponse = await ai.authTokens.create({
+        config: {
+          uses: 1,
+          expireTime,
+          newSessionExpireTime,
+          liveConnectConstraints: {
+            model: `models/${model}`,
+            config: {
+              responseModalities: [Modality.AUDIO],
+              systemInstruction: `${AGRI_VISION_SYSTEM_INSTRUCTION}\n\n${extraContext}`,
+              inputAudioTranscription: {},
+              outputAudioTranscription: {},
+              speechConfig: {
+                voiceConfig: {
+                  prebuiltVoiceConfig: {
+                    voiceName: 'Aoede'
+                  }
+                }
+              }
+            }
+          }
+        }
+      });
+
+      return res.json({
+        token: tokenResponse.name,
+        model,
+        apiVersion: 'v1alpha',
+        expiresAt: expireTime
+      });
+    } catch (err) {
+      console.error('[live-token] error:', err);
+      return res.status(502).json({
+        error: err?.message || 'Failed to mint ephemeral Gemini Live token.',
+        code: 'LIVE_TOKEN_ERROR'
+      });
+    }
+  });
+
+  app.post('/api/diagnose', async (req, res) => {
+    if (!config.geminiApiKey) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server.',
+        code: 'MISSING_API_KEY'
+      });
+    }
+
+    const rawImage = req.body?.imageBase64;
+    const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/jpeg';
+    const language = req.body?.language === 'en' ? 'en' : 'bn';
+    const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 600) : '';
+
+    if (!rawImage || typeof rawImage !== 'string') {
+      return res.status(400).json({
+        error: 'imageBase64 is required for crop diagnosis.',
+        code: 'INVALID_INPUT'
+      });
+    }
+
+    const imageData = stripDataUrlPrefix(rawImage);
+    if (!imageData) {
+      return res.status(400).json({
+        error: 'imageBase64 cannot be empty.',
+        code: 'INVALID_INPUT'
+      });
+    }
+
+    const ai = createAiClient(config.geminiApiKey);
+    const candidateModels = [...new Set([config.diagnoseModel, 'gemini-3.6-flash', 'gemini-2.5-flash'])];
+
+    let lastError = null;
+    for (const model of candidateModels) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [
+            {
+              role: 'user',
+              parts: [
+                {
+                  inlineData: {
+                    mimeType,
+                    data: imageData
+                  }
+                },
+                {
+                  text: buildSnapshotPrompt(language, note)
+                }
+              ]
+            }
+          ],
+          config: {
+            systemInstruction: AGRI_VISION_SYSTEM_INSTRUCTION,
+            responseMimeType: 'application/json',
+            responseSchema: DIAGNOSIS_JSON_SCHEMA,
+            temperature: 0.2
+          }
+        });
+
+        const rawText = response.text || '{}';
+        const diagnosis = JSON.parse(rawText);
+        return res.json({
+          diagnosis,
+          modelUsed: model
+        });
+      } catch (err) {
+        lastError = err;
+        if (isModelNotFoundError(err)) {
+          continue;
+        }
+        break;
+      }
+    }
+
+    console.error('[diagnose] error:', lastError);
+    return res.status(502).json({
+      error: lastError?.message || 'Crop diagnosis failed.',
+      code: 'DIAGNOSIS_ERROR'
+    });
+  });
+
+  app.post('/api/ask', async (req, res) => {
+    if (!config.geminiApiKey) {
+      return res.status(503).json({
+        error: 'GEMINI_API_KEY is not configured on the server.',
+        code: 'MISSING_API_KEY'
+      });
+    }
+
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    const imageBase64 = typeof req.body?.imageBase64 === 'string' ? stripDataUrlPrefix(req.body.imageBase64) : '';
+    const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/jpeg';
+    const language = req.body?.language === 'en' ? 'en' : 'bn';
+
+    if (!question && !imageBase64) {
+      return res.status(400).json({
+        error: 'Provide a question or an image.',
+        code: 'INVALID_INPUT'
+      });
+    }
+
+    const ai = createAiClient(config.geminiApiKey);
+    const candidateModels = [...new Set([config.diagnoseModel, 'gemini-3.6-flash', 'gemini-2.5-flash'])];
+
+    const parts = [];
+    if (imageBase64) {
+      parts.push({ inlineData: { mimeType, data: imageBase64 } });
+    }
+    parts.push({
+      text:
+        question ||
+        (language === 'en'
+          ? 'Please inspect this plant and explain what issue you see and how to treat it.'
+          : 'এই গাছটি দেখে কী সমস্যা হয়েছে এবং করণীয় কী তা সহজ বাংলায় বলুন।')
+    });
+
+    let lastError = null;
+    for (const model of candidateModels) {
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          contents: [{ role: 'user', parts }],
+          config: {
+            systemInstruction: AGRI_VISION_SYSTEM_INSTRUCTION,
+            temperature: 0.3
+          }
+        });
+
+        return res.json({
+          answer: response.text || '',
+          modelUsed: model
+        });
+      } catch (err) {
+        lastError = err;
+        if (isModelNotFoundError(err)) {
+          continue;
+        }
+        break;
+      }
+    }
+
+    console.error('[ask] error:', lastError);
+    return res.status(502).json({
+      error: lastError?.message || 'Failed to answer farmer question.',
+      code: 'ASK_ERROR'
+    });
+  });
+
+  if (clientDistPath && fs.existsSync(clientDistPath)) {
+    app.use(express.static(clientDistPath));
+    app.get('*', (req, res, next) => {
+      if (req.path.startsWith('/api/')) {
+        return next();
+      }
+      return res.sendFile(path.join(clientDistPath, 'index.html'));
+    });
+  }
+
+  return app;
+}
