@@ -3,56 +3,69 @@ name: Build & Release Android APK
 on:
   push:
     branches: [main]
-    tags: ['v*']
   workflow_dispatch:
-
-permissions:
-  contents: write
 
 jobs:
   build-apk:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
 
-      - uses: actions/setup-java@v4
+      - name: Setup Java (Android SDK)
+        uses: actions/setup-java@v4
         with:
           distribution: 'temurin'
           java-version: '17'
 
-      - name: Setup Android SDK
-        uses: android-actions/setup-android@v3
+      - name: Install Android SDK command-line tools
+        run: |
+          mkdir -p $HOME/android-sdk/cmdline-tools
+          wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O cmdline-tools.zip
+          unzip -q -o cmdline-tools.zip -d $HOME/android-sdk/cmdline-tools
+          mv $HOME/android-sdk/cmdline-tools/cmdline-tools $HOME/android-sdk/cmdline-tools/latest
+          echo "ANDROID_SDK_ROOT=$HOME/android-sdk" >> $GITHUB_ENV
+          echo "$HOME/android-sdk/cmdline-tools/latest/bin" >> $GITHUB_PATH
+          echo "$HOME/android-sdk/platform-tools" >> $GITHUB_PATH
+          sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Install client dependencies and build web bundle
+      - name: Install server dependencies
+        run: npm --prefix server install
+
+      - name: Install client dependencies
+        run: npm --prefix client install
+
+      - name: Build Vite production web assets
+        run: npm --prefix client run build
         env:
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
           VITE_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          npm --prefix client ci
-          npm --prefix client run build
-          npx --prefix client cap sync android
+          VITE_GEMINI_LIVE_MODEL: gemini-4-live
 
-      - name: Build Android APK
-        working-directory: client/android
+      - name: Sync Capacitor to Android
+        run: npm --prefix client run cap:sync
+        working-directory: ./client
+
+      - name: Build release APK
+        working-directory: ./client/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug
+          ./gradlew assembleRelease
 
-      - name: Prepare APK artifact
-        run: |
-          cp client/android/app/build/outputs/apk/debug/app-debug.apk agri-vision.apk
-
-      - name: Publish APK to GitHub Release
+      - name: Upload APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.${{ github.run_number }}
-          name: Agri-Vision Android v1.0.${{ github.run_number }}
+          tag_name: v${{ github.run_number }}
+          name: Agri-Vision v${{ github.run_number }}
           body: |
-            Agri-Vision (কৃষি ভিশন) — Zero-login live video & voice crop advisor for Bangladeshi farmers.
-
-            Install directly on Android by downloading `agri-vision.apk` below.
-          files: agri-vision.apk
+            Agri-Vision Android APK for Bangladeshi farmers.
+            Zero-login crop diagnosis with Gemini Live video & voice.
+          files: client/android/app/build/outputs/apk/release/app-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, develop]
+    branches: [main, develop, feat/*, docs/*]
   pull_request:
     branches: [main, develop]
 
@@ -10,18 +10,23 @@ jobs:
   test-and-build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-      - uses: actions/setup-node@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
           node-version: '20'
+          cache: 'npm'
 
-      - name: Install and test server
-        run: |
-          npm --prefix server ci
-          npm --prefix server test
+      - name: Install server dependencies
+        run: npm --prefix server install
 
-      - name: Install and build client
-        run: |
-          npm --prefix client ci
-          npm --prefix client run build
+      - name: Install client dependencies
+        run: npm --prefix client install
+
+      - name: Run server tests
+        run: npm --prefix server test
+
+      - name: Build client for production
+        run: npm --prefix client run build
