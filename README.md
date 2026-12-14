@@ -82,7 +82,12 @@ npm --prefix server start
 ```
 
 ### 5. Automated Android APK Releases on GitHub
-Push to `main` (or trigger **Actions -> Build & Release Android APK**). Optionally configure GitHub Repository Secrets under **Settings -> Secrets and variables -> Actions**:
-- `VITE_API_BASE_URL` — URL of your deployed `server/` (for example via `render.yaml` or `Dockerfile`), so downloaded APKs connect automatically with zero setup.
-- `GEMINI_API_KEY` *(optional)* — Only if building a private standalone exhibition APK without a backend server.
-- Exhibitors can also tap the subtle gear icon in the top-right header of the app to point an already-installed APK to a local laptop server (`http://<laptop-ip>:3001`) or enter a temporary demo key on the spot.
+Push to `main` (or trigger **Actions -> Build & Release Android APK**). Configure the GitHub Repository Secret under **Settings -> Secrets and variables -> Actions**:
+- `VITE_API_BASE_URL` — URL of your deployed `server/` (for example via `render.yaml` or `Dockerfile`), so downloaded APKs connect automatically with zero setup while keeping `GEMINI_API_KEY` strictly on the backend.
+- Exhibitors can also tap the gear icon in the top-right header of the app to point an already-installed APK to a local laptop server (`http://<laptop-ip>:3001`) if needed.
+
+---
+
+## Rights & Attribution
+
+**Agri-Vision (কৃষি ভিশন)** — All rights reserved © **Abdullah Al Tamjid** (APK Creator & Owner).
