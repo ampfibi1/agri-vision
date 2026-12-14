@@ -38,6 +38,7 @@ import type {
 } from './types';
 
 type ActiveTab = 'diagnosis' | 'chat' | 'history';
+type MobileScreen = 'camera' | 'diagnosis' | 'chat' | 'history';
 
 function createId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
@@ -55,6 +56,7 @@ export default function App() {
   const [aiSpeaking, setAiSpeaking] = useState(false);
 
   const [activeTab, setActiveTab] = useState<ActiveTab>('diagnosis');
+  const [mobileScreen, setMobileScreen] = useState<MobileScreen>('camera');
   const [diagnosing, setDiagnosing] = useState(false);
   const [latestDiagnosis, setLatestDiagnosis] = useState<CropDiagnosis | null>(null);
   const [latestPreview, setLatestPreview] = useState<string>('');
@@ -297,6 +299,7 @@ export default function App() {
       });
       setLatestDiagnosis(diagnosis);
       setActiveTab('diagnosis');
+      setMobileScreen('diagnosis');
 
       const updatedHistory = saveScanRecord({
         id: createId(),
@@ -366,6 +369,7 @@ export default function App() {
       { id: createId(), role: 'farmer', text, timestamp: new Date().toISOString() }
     ]);
     setActiveTab('chat');
+    setMobileScreen('chat');
 
     if (liveStatus === 'live' && liveCtrlRef.current) {
       liveCtrlRef.current.sendTextTurn(text);
@@ -403,21 +407,21 @@ export default function App() {
   const liveSubtitle = draftAssistantText || draftFarmerText;
 
   return (
-    <div className="min-h-screen bg-[#F7F6F2] text-[#1A2218]">
-      <header className="sticky top-0 z-30 border-b border-[#1A2218]/10 bg-[#F7F6F2]/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
-          <div className="flex items-center gap-2.5">
-            <img src="/icon.svg" alt="" className="h-8 w-8 rounded-lg" />
-            <div>
-              <h1 className="text-base font-semibold leading-none tracking-tight text-[#1A2218]">
+    <div className="flex min-h-[100dvh] flex-col bg-[#F7F6F2] text-[#1A2218]">
+      <header className="sticky top-0 z-30 border-b border-[#1A2218]/10 bg-[#F7F6F2]/95 pt-[env(safe-area-inset-top)] backdrop-blur-sm">
+        <div className="mx-auto flex h-13 max-w-6xl items-center justify-between gap-2 px-3 sm:h-14 sm:px-6">
+          <div className="flex min-w-0 items-center gap-2">
+            <img src="/icon.svg" alt="" className="h-8 w-8 shrink-0 rounded-lg" />
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-semibold leading-none tracking-tight text-[#1A2218]">
                 {t.appName}
               </h1>
               <p className="mt-0.5 hidden text-[11px] text-[#4F5B4B] sm:block">{t.appSubtitle}</p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#1A2218]/10 bg-white px-2.5 py-1 text-xs font-medium text-[#1A2218]">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-lg border border-[#1A2218]/10 bg-white px-2 py-1 text-xs font-medium text-[#1A2218] sm:px-2.5">
               <span className={`h-2 w-2 rounded-full ${statusBadge.dot}`} />
               <span>{statusBadge.text}</span>
             </span>
@@ -425,7 +429,7 @@ export default function App() {
             <button
               type="button"
               onClick={() => setLanguage((prev) => (prev === 'bn' ? 'en' : 'bn'))}
-              className="rounded-lg border border-[#1A2218]/12 bg-white px-2.5 py-1 text-xs font-medium text-[#1A2218] transition-colors hover:bg-[#ECEAE2]"
+              className="rounded-lg border border-[#1A2218]/12 bg-white px-2.5 py-1.5 text-xs font-medium text-[#1A2218] transition-colors hover:bg-[#ECEAE2]"
             >
               {language === 'bn' ? 'EN' : 'বাংলা'}
             </button>
@@ -434,7 +438,7 @@ export default function App() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               aria-label={t.settingsTitle}
-              className="rounded-lg border border-[#1A2218]/10 bg-white p-1.5 text-[#4F5B4B] transition-colors hover:bg-[#ECEAE2] hover:text-[#1A2218]"
+              className="rounded-lg border border-[#1A2218]/10 bg-white p-2 text-[#4F5B4B] transition-colors hover:bg-[#ECEAE2] hover:text-[#1A2218]"
             >
               <Settings className="h-4 w-4" strokeWidth={1.75} />
             </button>
@@ -442,18 +446,18 @@ export default function App() {
         </div>
       </header>
 
-      <main className="mx-auto max-w-6xl px-4 py-4 sm:px-6 sm:py-6">
+      <main className="mx-auto w-full max-w-6xl flex-1 px-3 py-3 sm:px-6 sm:py-6">
         {(statusError || serverHint) && (
-          <div className="mb-4 rounded-xl border border-[#B45309]/25 bg-[#B45309]/[0.07] px-4 py-2.5 text-xs text-[#78350F]">
+          <div className="mb-3 rounded-xl border border-[#B45309]/25 bg-[#B45309]/[0.07] px-3.5 py-2.5 text-xs text-[#78350F] sm:mb-4 sm:px-4">
             {statusError || serverHint}
           </div>
         )}
 
-        <div className="grid gap-6 lg:grid-cols-12 lg:items-start">
-          {/* Left Column: Live Crop Camera Viewfinder & Farmer Controls */}
-          <section className="lg:col-span-6">
+        <div className="grid gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
+          {/* Left Column / Mobile Camera Screen: Live Crop Camera Viewfinder & Farmer Controls */}
+          <section className={`lg:col-span-6 ${mobileScreen === 'camera' ? 'block' : 'hidden lg:block'}`}>
             <div className="overflow-hidden rounded-2xl border border-[#1A2218]/12 bg-[#141A13] shadow-[0_2px_10px_rgba(26,34,24,0.08)]">
-              <div className="relative aspect-[4/3] w-full overflow-hidden bg-[#141A13]">
+              <div className="relative h-[46dvh] min-h-[250px] max-h-[440px] w-full overflow-hidden bg-[#141A13] lg:h-auto lg:min-h-0 lg:max-h-none lg:aspect-[4/3]">
                 <video
                   ref={videoRef}
                   playsInline
@@ -542,7 +546,7 @@ export default function App() {
             </div>
 
             {/* Crop Focus Strip */}
-            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
+            <div className="no-scrollbar mt-3 flex gap-2 overflow-x-auto pb-1">
               {BANGLADESH_CROPS.map((crop) => {
                 const active = crop.id === selectedCropId;
                 return (
@@ -550,7 +554,7 @@ export default function App() {
                     key={crop.id}
                     type="button"
                     onClick={() => setSelectedCropId(crop.id)}
-                    className={`shrink-0 rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors ${
+                    className={`shrink-0 rounded-lg border px-3.5 py-2 text-xs font-medium transition-colors ${
                       active
                         ? 'border-[#1F6B3B] bg-[#1F6B3B] text-white'
                         : 'border-[#1A2218]/12 bg-white text-[#4F5B4B] hover:bg-[#ECEAE2]'
@@ -563,13 +567,13 @@ export default function App() {
             </div>
 
             {/* Primary Action Bar */}
-            <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+            <div className="mt-2.5 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
               {liveStatus === 'idle' || liveStatus === 'error' ? (
                 <>
                   <button
                     type="button"
                     onClick={handleStartLive}
-                    className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#1F6B3B] px-4 text-sm font-medium text-white transition-colors hover:bg-[#195830]"
+                    className="inline-flex h-13 items-center justify-center gap-2 rounded-xl bg-[#1F6B3B] px-4 text-sm font-medium text-white transition-[background-color,transform] hover:bg-[#195830] active:scale-[0.99]"
                   >
                     <Video className="h-4 w-4" strokeWidth={1.75} />
                     <span>{t.startLive}</span>
@@ -579,7 +583,7 @@ export default function App() {
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
                     disabled={diagnosing}
-                    className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-[#1A2218]/15 bg-white px-4 text-sm font-medium text-[#1A2218] transition-colors hover:bg-[#ECEAE2] disabled:opacity-60"
+                    className="inline-flex h-12 items-center justify-center gap-2 rounded-xl border border-[#1A2218]/15 bg-white px-4 text-sm font-medium text-[#1A2218] transition-[background-color,transform] hover:bg-[#ECEAE2] active:scale-[0.99] disabled:opacity-60 sm:h-13"
                   >
                     <ImagePlus className="h-4 w-4 text-[#1F6B3B]" strokeWidth={1.75} />
                     <span>{diagnosing ? t.diagnosing : t.uploadPhoto}</span>
@@ -591,7 +595,7 @@ export default function App() {
                     type="button"
                     onClick={handleSnapDiagnose}
                     disabled={diagnosing}
-                    className="inline-flex h-12 items-center justify-center gap-2 rounded-xl bg-[#1F6B3B] px-4 text-sm font-medium text-white transition-colors hover:bg-[#195830] disabled:opacity-60"
+                    className="inline-flex h-13 items-center justify-center gap-2 rounded-xl bg-[#1F6B3B] px-4 text-sm font-medium text-white transition-[background-color,transform] hover:bg-[#195830] active:scale-[0.99] disabled:opacity-60"
                   >
                     <Camera className="h-4 w-4" strokeWidth={1.75} />
                     <span>{diagnosing ? t.diagnosing : t.snapDiagnose}</span>
@@ -601,7 +605,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={handleToggleMute}
-                      className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl border border-[#1A2218]/15 bg-white px-3 text-xs font-medium text-[#1A2218] transition-colors hover:bg-[#ECEAE2]"
+                      className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl border border-[#1A2218]/15 bg-white px-3 text-xs font-medium text-[#1A2218] transition-colors hover:bg-[#ECEAE2] sm:h-13"
                     >
                       {muted ? (
                         <>
@@ -619,7 +623,7 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => void stopEverything()}
-                      className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl border border-[#B91C1C]/25 bg-[#B91C1C]/[0.06] px-3 text-xs font-medium text-[#991B1B] transition-colors hover:bg-[#B91C1C]/12"
+                      className="inline-flex h-12 items-center justify-center gap-1.5 rounded-xl border border-[#B91C1C]/25 bg-[#B91C1C]/[0.06] px-3 text-xs font-medium text-[#991B1B] transition-colors hover:bg-[#B91C1C]/12 sm:h-13"
                     >
                       <PhoneOff className="h-4 w-4" strokeWidth={1.75} />
                       <span>{t.stopLive}</span>
@@ -639,9 +643,9 @@ export default function App() {
             />
           </section>
 
-          {/* Right Column: Field Notebook (Diagnosis Card, Conversation, Saved History) */}
-          <section className="lg:col-span-6">
-            <div className="flex items-center gap-1 rounded-xl border border-[#1A2218]/10 bg-white p-1">
+          {/* Right Column / Mobile Sub-screens: Field Notebook (Diagnosis Card, Conversation, Saved History) */}
+          <section className={`lg:col-span-6 ${mobileScreen !== 'camera' ? 'block' : 'hidden lg:block'}`}>
+            <div className="hidden items-center gap-1 rounded-xl border border-[#1A2218]/10 bg-white p-1 lg:flex">
               {(
                 [
                   { id: 'diagnosis', label: t.tabDiagnosis, Icon: FileText },
@@ -668,8 +672,8 @@ export default function App() {
               })}
             </div>
 
-            <div className="mt-3">
-              {activeTab === 'diagnosis' && (
+            <div className="lg:mt-3">
+              {activeTab === 'diagnosis' ? (
                 <>
                   {latestDiagnosis ? (
                     <DiagnosisCard
@@ -683,11 +687,11 @@ export default function App() {
                     </div>
                   )}
                 </>
-              )}
+              ) : null}
 
-              {activeTab === 'chat' && (
+              {activeTab === 'chat' ? (
                 <div className="rounded-2xl border border-[#1A2218]/10 bg-white p-4">
-                  <div className="max-h-96 space-y-3 overflow-y-auto pr-1">
+                  <div className="h-[calc(100dvh-260px)] min-h-[260px] space-y-3 overflow-y-auto pr-1 lg:h-auto lg:max-h-96 lg:min-h-[220px]">
                     {turns.length === 0 && !draftFarmerText && !draftAssistantText && (
                       <p className="py-8 text-center text-sm text-[#4F5B4B]">{t.emptyChat}</p>
                     )}
@@ -743,22 +747,22 @@ export default function App() {
                       value={questionInput}
                       onChange={(e) => setQuestionInput(e.target.value)}
                       placeholder={t.askPlaceholder}
-                      className="h-11 flex-1 rounded-xl border border-[#1A2218]/15 bg-[#F7F6F2] px-3.5 text-sm text-[#1A2218] outline-none focus:border-[#1F6B3B]"
+                      className="h-12 flex-1 rounded-xl border border-[#1A2218]/15 bg-[#F7F6F2] px-3.5 text-base text-[#1A2218] outline-none focus:border-[#1F6B3B] sm:h-11 sm:text-sm"
                     />
                     <button
                       type="submit"
                       disabled={askingText || !questionInput.trim()}
                       aria-label={t.send}
-                      className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-[#1F6B3B] px-4 text-xs font-medium text-white transition-colors hover:bg-[#195830] disabled:opacity-50"
+                      className="inline-flex h-12 items-center gap-1.5 rounded-xl bg-[#1F6B3B] px-4 text-xs font-medium text-white transition-colors hover:bg-[#195830] disabled:opacity-50 sm:h-11"
                     >
                       <Send className="h-4 w-4" strokeWidth={1.75} />
                       <span>{t.send}</span>
                     </button>
                   </form>
                 </div>
-              )}
+              ) : null}
 
-              {activeTab === 'history' && (
+              {activeTab === 'history' ? (
                 <div className="rounded-2xl border border-[#1A2218]/10 bg-white p-4">
                   {history.length === 0 ? (
                     <p className="py-8 text-center text-sm text-[#4F5B4B]">{t.emptyHistory}</p>
@@ -788,6 +792,7 @@ export default function App() {
                                   setLatestDiagnosis(item.diagnosis);
                                   setLatestPreview(item.thumbnailDataUrl);
                                   setActiveTab('diagnosis');
+                                  setMobileScreen('diagnosis');
                                 }}
                                 className="flex w-full items-center gap-3 rounded-xl border border-[#1A2218]/10 bg-[#F7F6F2]/70 p-3 text-left transition-colors hover:bg-[#ECEAE2]/70"
                               >
@@ -822,11 +827,97 @@ export default function App() {
                     </>
                   )}
                 </div>
-              )}
+              ) : null}
             </div>
           </section>
         </div>
       </main>
+
+      {/* Mobile Bottom Navigation + Always-Visible Rights Attribution */}
+      <nav
+        aria-label="Mobile Navigation"
+        className="sticky bottom-0 z-30 border-t border-[#1A2218]/10 bg-white/95 pb-[env(safe-area-inset-bottom)] backdrop-blur-sm lg:hidden"
+      >
+        <div className="grid grid-cols-4 gap-1 px-2 pt-1.5 pb-1">
+          <button
+            type="button"
+            onClick={() => setMobileScreen('camera')}
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+              mobileScreen === 'camera'
+                ? 'bg-[#1F6B3B]/10 text-[#1F6B3B]'
+                : 'text-[#4F5B4B] hover:bg-[#F7F6F2]'
+            }`}
+          >
+            <Camera className="h-4 w-4" strokeWidth={1.75} />
+            <span>{t.navCamera}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('diagnosis');
+              setMobileScreen('diagnosis');
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+              mobileScreen === 'diagnosis'
+                ? 'bg-[#1F6B3B]/10 text-[#1F6B3B]'
+                : 'text-[#4F5B4B] hover:bg-[#F7F6F2]'
+            }`}
+          >
+            <FileText className="h-4 w-4" strokeWidth={1.75} />
+            <span>{t.navDiagnosis}</span>
+            {latestDiagnosis && (
+              <span className="absolute right-4 top-1.5 h-2 w-2 rounded-full bg-[#1F6B3B]" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('chat');
+              setMobileScreen('chat');
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+              mobileScreen === 'chat'
+                ? 'bg-[#1F6B3B]/10 text-[#1F6B3B]'
+                : 'text-[#4F5B4B] hover:bg-[#F7F6F2]'
+            }`}
+          >
+            <MessageSquare className="h-4 w-4" strokeWidth={1.75} />
+            <span>{t.navChat}</span>
+            {turns.length > 0 && (
+              <span className="tabular-nums absolute right-3 top-1 rounded-full bg-[#1F6B3B] px-1.5 text-[10px] leading-4 text-white">
+                {turns.length}
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setActiveTab('history');
+              setMobileScreen('history');
+            }}
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+              mobileScreen === 'history'
+                ? 'bg-[#1F6B3B]/10 text-[#1F6B3B]'
+                : 'text-[#4F5B4B] hover:bg-[#F7F6F2]'
+            }`}
+          >
+            <History className="h-4 w-4" strokeWidth={1.75} />
+            <span>{t.navHistory}</span>
+          </button>
+        </div>
+
+        <p className="border-t border-[#1A2218]/6 px-3 py-1.5 text-center text-[11px] leading-tight text-[#4F5B4B]">
+          {t.rightsNotice}
+        </p>
+      </nav>
+
+      {/* Desktop Persistent Footer Attribution */}
+      <footer className="hidden border-t border-[#1A2218]/10 bg-[#F7F6F2] px-6 py-3 text-center text-xs text-[#4F5B4B] lg:block">
+        {t.rightsNotice}
+      </footer>
 
       <SettingsModal
         open={settingsOpen}
