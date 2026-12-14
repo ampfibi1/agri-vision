@@ -19,7 +19,10 @@ export function loadSettings(): ExhibitionSettings {
     if (!raw) return defaults;
     const parsed = JSON.parse(raw) as Partial<ExhibitionSettings>;
     return {
-      apiBaseUrl: typeof parsed.apiBaseUrl === 'string' ? parsed.apiBaseUrl.trim().replace(/\/+$/, '') : defaults.apiBaseUrl,
+      apiBaseUrl:
+        typeof parsed.apiBaseUrl === 'string' && parsed.apiBaseUrl.trim()
+          ? parsed.apiBaseUrl.trim().replace(/\/+$/, '')
+          : defaults.apiBaseUrl,
       directApiKey: typeof parsed.directApiKey === 'string' ? parsed.directApiKey.trim() : defaults.directApiKey,
       liveModel: typeof parsed.liveModel === 'string' && parsed.liveModel.trim() ? parsed.liveModel.trim() : defaults.liveModel
     };

@@ -26,7 +26,7 @@ jobs:
         uses: actions/setup-java@v5
         with:
           distribution: 'temurin'
-          java-version: '17'
+          java-version: '21'
 
       - name: Setup Android SDK (API 35)
         run: |
@@ -49,10 +49,14 @@ jobs:
         run: npm --prefix client ci
 
       - name: Build Vite production web assets
-        run: npm --prefix client run build
+        run: |
+          if [ -z "$VITE_API_BASE_URL" ]; then
+            echo "::error::VITE_API_BASE_URL secret must be configured to build the production APK."
+            exit 1
+          fi
+          npm --prefix client run build
         env:
           VITE_API_BASE_URL: ${{ secrets.VITE_API_BASE_URL }}
-          VITE_GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           VITE_GEMINI_LIVE_MODEL: gemini-4-live
 
       - name: Sync Capacitor to Android
