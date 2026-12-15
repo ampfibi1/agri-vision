@@ -17,6 +17,8 @@ export function getConfig() {
     allowedOrigin: process.env.ALLOWED_ORIGIN || '*',
     geminiApiKey: (process.env.GEMINI_API_KEY || '').trim(),
     liveModel: process.env.GEMINI_LIVE_MODEL || 'gemini-4-live',
+    // Male prebuilt voice for the "Tamjid" persona. Other male options: Puck, Fenrir, Orus.
+    liveVoice: (process.env.GEMINI_LIVE_VOICE || 'Charon').trim(),
     diagnoseModel: process.env.GEMINI_DIAGNOSE_MODEL || 'gemini-3.8-flash',
     // Section 5: RAG
     embeddingModel: process.env.GEMINI_EMBEDDING_MODEL || 'gemini-embedding-2',

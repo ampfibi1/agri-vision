@@ -64,7 +64,7 @@ function summarizeToolResult(name, result) {
   };
 }
 
-export function buildLiveConnectConfig({ language, cropHint, resumeHandle }) {
+export function buildLiveConnectConfig({ language, cropHint, resumeHandle, voiceName = 'Charon' }) {
   return {
     responseModalities: [Modality.AUDIO],
     systemInstruction: buildLiveSystemInstruction({ language, cropHint }),
@@ -74,7 +74,8 @@ export function buildLiveConnectConfig({ language, cropHint, resumeHandle }) {
     sessionResumption: resumeHandle ? { handle: resumeHandle } : {},
     // Audio+video sessions are short without compression; keep them alive.
     contextWindowCompression: { slidingWindow: {} },
-    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: 'Aoede' } } }
+    // Male voice for Tamjid (override with GEMINI_LIVE_VOICE).
+    speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName } } }
   };
 }
 
@@ -190,7 +191,8 @@ class LiveProxySession {
         config: buildLiveConnectConfig({
           language: this.language,
           cropHint: this.cropHint,
-          resumeHandle: this.resumeHandle
+          resumeHandle: this.resumeHandle,
+          voiceName: config.liveVoice || 'Charon'
         }),
         callbacks: {
           onopen: () => {},

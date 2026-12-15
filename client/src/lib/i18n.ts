@@ -67,7 +67,7 @@ export const COPY = {
     saveSettings: 'সংরক্ষণ করুন',
     resetSettings: 'রিসেট',
     youLabel: 'আপনি',
-    aiLabel: 'কৃষি ভিশন',
+    aiLabel: 'তামজিদ',
     listeningBadge: 'শুনছি',
     speakingBadge: 'বলছে'
   },
@@ -118,7 +118,7 @@ export const COPY = {
     saveSettings: 'Save settings',
     resetSettings: 'Reset',
     youLabel: 'Farmer',
-    aiLabel: 'Agri-Vision',
+    aiLabel: 'Tamjid',
     listeningBadge: 'Listening',
     speakingBadge: 'Speaking'
   }

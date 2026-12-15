@@ -133,7 +133,7 @@ export function createApp({
               speechConfig: {
                 voiceConfig: {
                   prebuiltVoiceConfig: {
-                    voiceName: 'Aoede'
+                    voiceName: config.liveVoice || 'Charon'
                   }
                 }
               }
