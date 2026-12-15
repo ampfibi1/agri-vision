@@ -30,3 +30,6 @@ jobs:
 
       - name: Build client for production
         run: npm --prefix client run build
+
+      - name: Secret hygiene check (no API keys in source or client bundle)
+        run: node scripts/check-secrets.mjs

@@ -62,7 +62,7 @@ describe('Agri-Vision Backend API', () => {
     });
   });
 
-  it('POST /api/live-token mints a v1alpha ephemeral token when configured', async () => {
+  it('POST /api/live-token mints a v1beta (legacy direct-connect path) ephemeral token when configured', async () => {
     let capturedVersion = null;
     let capturedConfig = null;
 
@@ -97,8 +97,8 @@ describe('Agri-Vision Backend API', () => {
       assert.equal(res.status, 200);
       const body = await res.json();
       assert.equal(body.token, 'auth_tokens/mock-ephemeral-token');
-      assert.equal(body.apiVersion, 'v1alpha');
-      assert.equal(capturedVersion, 'v1alpha');
+      assert.equal(body.apiVersion, 'v1beta');
+      assert.equal(capturedVersion, 'v1beta');
       assert.equal(capturedConfig.liveConnectConstraints.model, 'models/gemini-4-live');
     });
   });
@@ -204,6 +204,60 @@ describe('Agri-Vision Backend API', () => {
       assert.equal(res.status, 200);
       const body = await res.json();
       assert.match(body.answer, /নিমের তেল/);
+    });
+  });
+});
+
+describe('RAG and vision REST endpoints', () => {
+  const config = {
+    port: 0,
+    allowedOrigin: '*',
+    geminiApiKey: 'k',
+    liveModel: 'gemini-4-live',
+    diagnoseModel: 'gemini-3.8-flash',
+    visionConfidenceThreshold: 0.75
+  };
+  const services = {
+    knowledgeBase: {
+      size: 0,
+      query: async () => ({ status: 'no_verified_match', reason: 'corpus_empty', results: [] })
+    },
+    classify: async () => ({ disease_name: 'blast', confidence: 0.5, severity: 'unclear' })
+  };
+
+  it('GET /api/health reports live proxy and knowledge base size', async () => {
+    const app = createApp({ config, services, clientDistPath: null });
+    await withServer(app, async (baseUrl) => {
+      const body = await (await fetch(`${baseUrl}/api/health`)).json();
+      assert.equal(body.liveProxy, '/api/live');
+      assert.equal(body.knowledgeBaseChunks, 0);
+    });
+  });
+
+  it('POST /api/knowledge/query returns the safe fallback for an empty corpus', async () => {
+    const app = createApp({ config, services, clientDistPath: null });
+    await withServer(app, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/knowledge/query`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ crop: 'rice', topic: 'blast' })
+      });
+      assert.equal(res.status, 200);
+      assert.equal((await res.json()).status, 'no_verified_match');
+    });
+  });
+
+  it('POST /api/vision/diagnose applies the confidence gate', async () => {
+    const app = createApp({ config, services, clientDistPath: null });
+    await withServer(app, async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/api/vision/diagnose`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ imageBase64: 'data:image/jpeg;base64,abcd', cropType: 'rice' })
+      });
+      const body = await res.json();
+      assert.equal(body.status, 'low_confidence');
+      assert.equal(body.confidence, 0.5);
     });
   });
 });

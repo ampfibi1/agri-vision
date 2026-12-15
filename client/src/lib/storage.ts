@@ -6,9 +6,7 @@ const MAX_HISTORY = 20;
 
 export function getDefaultSettings(): ExhibitionSettings {
   return {
-    apiBaseUrl: (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, ''),
-    directApiKey: (import.meta.env.VITE_GEMINI_API_KEY || '').trim(),
-    liveModel: (import.meta.env.VITE_GEMINI_LIVE_MODEL || 'gemini-4-live').trim()
+    apiBaseUrl: (import.meta.env.VITE_API_BASE_URL || '').trim().replace(/\/+$/, '')
   };
 }
 
@@ -17,15 +15,16 @@ export function loadSettings(): ExhibitionSettings {
   try {
     const raw = localStorage.getItem(SETTINGS_KEY);
     if (!raw) return defaults;
-    const parsed = JSON.parse(raw) as Partial<ExhibitionSettings>;
-    return {
+    const parsed = JSON.parse(raw) as Partial<ExhibitionSettings> & { directApiKey?: string };
+    const settings = {
       apiBaseUrl:
         typeof parsed.apiBaseUrl === 'string' && parsed.apiBaseUrl.trim()
           ? parsed.apiBaseUrl.trim().replace(/\/+$/, '')
-          : defaults.apiBaseUrl,
-      directApiKey: typeof parsed.directApiKey === 'string' ? parsed.directApiKey.trim() : defaults.directApiKey,
-      liveModel: typeof parsed.liveModel === 'string' && parsed.liveModel.trim() ? parsed.liveModel.trim() : defaults.liveModel
+          : defaults.apiBaseUrl
     };
+    // Older versions could store a Gemini API key on the phone: scrub it.
+    if ('directApiKey' in parsed || 'liveModel' in parsed) saveSettings(settings);
+    return settings;
   } catch {
     return defaults;
   }
@@ -34,11 +33,7 @@ export function loadSettings(): ExhibitionSettings {
 export function saveSettings(settings: ExhibitionSettings) {
   localStorage.setItem(
     SETTINGS_KEY,
-    JSON.stringify({
-      apiBaseUrl: settings.apiBaseUrl.trim().replace(/\/+$/, ''),
-      directApiKey: settings.directApiKey.trim(),
-      liveModel: settings.liveModel.trim() || 'gemini-4-live'
-    })
+    JSON.stringify({ apiBaseUrl: settings.apiBaseUrl.trim().replace(/\/+$/, '') })
   );
 }
 

@@ -31,10 +31,26 @@ Farmers open the app, point their phone camera at a rice, tomato, potato, brinja
 | Layer | Technology | Purpose |
 | :--- | :--- | :--- |
 | **Mobile & Web UI** | React 19, Vite, TypeScript, Tailwind CSS, Capacitor 7 | Bangla-first camera, AudioWorklet voice capture, PWA, and Android APK wrapper |
-| **AI Live Streaming** | `@google/genai` (`gemini-4-live`) | Bidirectional audio + video WebSocket streaming with `v1alpha` ephemeral tokens |
+| **AI Live Streaming** | `@google/genai` ≥ 3.2 (`gemini-4-live`) | Bidirectional audio + video through the server's `/api/live` WebSocket proxy, with server-side tool calls |
 | **Snapshot Diagnosis** | `@google/genai` (`gemini-3.8-flash` + fallback) | Structured JSON diagnosis cards and low-bandwidth text/image Q&A |
 | **Backend Relay** | Node.js, Express 4 | Keeps `GEMINI_API_KEY` off the public repo, mints ephemeral tokens, serves static web build |
 | **APK Build & CI** | GitHub Actions (`release-apk.yml`, `ci.yml`) | Runs tests, builds Vite + Capacitor Android project, and publishes `agri-vision.apk` to Releases |
+
+---
+
+## Live Advisor: Proxy, Verified Knowledge & Vision Tools
+
+The live voice/camera session now runs through the server (`ws /api/live`), so the Gemini key, the knowledge base and the vision model never touch the phone.
+
+| Piece | Where | What it does |
+| :--- | :--- | :--- |
+| Live proxy | `server/src/live_api/` | Relays 16 kHz mic audio and 1 FPS camera frames to `gemini-4-live` (`@google/genai` ≥ 3.2, `v1beta`), streams 24 kHz speech + captions back, relays barge-in, and auto-resumes the session on dropped rural connections. |
+| Verified knowledge (RAG) | `server/src/rag/`, `server/data/rag/` | `query_agricultural_knowledge_base` tool: hybrid keyword + embedding search over verified manuals. No match means the assistant says so and refers the farmer to the Upazila Agriculture Officer / 16123. |
+| Vision tool | `server/src/vision_tools/` | `diagnose_crop_disease` tool: classifies a fresh full-resolution still. Confidence below 0.75 means "hold it closer in daylight"; at or above 0.75 it looks up verified treatment automatically. Uses Gemini vision unless `VISION_MODEL_URL` points to a dedicated classifier. |
+
+**Adding verified manuals:** see [`server/data/rag/README.md`](server/data/rag/README.md), then run `npm run rag:ingest`. Until manuals are added, every treatment question gets the safe referral answer.
+
+**Secret check:** `npm run check:secrets` (also runs in CI) fails if an API key appears in source or the client bundle.
 
 ---
 
