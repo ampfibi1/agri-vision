@@ -12,14 +12,26 @@
 import fs from 'node:fs';
 import { Bm25Index, tokenize } from './bm25.js';
 
+/**
+ * No verified passage matched. Per the owner's choice, the assistant then gives
+ * the commonly used treatment from its own knowledge, clearly labelled as
+ * general guidance, with label-dose, safety and referral reminders.
+ */
 export const SAFE_FALLBACK_MESSAGE =
-  'No verified guidance was found in the approved agricultural manuals for this question. ' +
-  'Tell the farmer honestly that you do not have verified guidance for this, do not suggest any ' +
-  'chemical or dosage, and advise them to contact their Upazila Agriculture Officer or call the ' +
-  'Krishi Call Center at 16123.';
+  'No verified manual passage matched. You may give the treatment commonly used in Bangladesh from your own knowledge: ' +
+  'the medicine (active ingredient and product type), dose per litre of water (or per decimal/bigha), how often to apply, ' +
+  'and the waiting period before harvest. Say clearly that this is general guidance, not from a verified manual, and that ' +
+  'the farmer must follow the dose printed on the product label. Mention organic or cultural steps first when they help. ' +
+  'Remind them to wear a mask and gloves, and to call the Krishi Call Center 16123 or the Upazila Agriculture Officer if the ' +
+  'problem spreads or does not improve within a week. Never invent details about a product you do not recognise.';
+
+export const UNKNOWN_PRODUCT_MESSAGE =
+  'The farmer named a product or term that is not in the verified manuals. If you do not recognise it with confidence, ' +
+  'say so honestly and do not invent a dose or use for it; suggest checking the product label or calling 16123. ' +
+  'You may still recommend a commonly used treatment for the disease itself, labelled as general guidance.';
 
 export const SAFE_FALLBACK_MESSAGE_BN =
-  'যাচাইকৃত কৃষি নির্দেশিকায় এ বিষয়ে কোনো তথ্য পাওয়া যায়নি। অনুগ্রহ করে আপনার উপজেলা কৃষি অফিসারের সাথে যোগাযোগ করুন অথবা কৃষি কল সেন্টার ১৬১২৩ নম্বরে কল করুন।';
+  'যাচাইকৃত কৃষি নির্দেশিকায় এ বিষয়ে তথ্য নেই, তাই সাধারণ পরামর্শ দেওয়া হচ্ছে। ঔষধের প্যাকেটে লেখা মাত্রা মেনে চলুন, মাস্ক ও গ্লাভস পরুন, এবং সমস্যা না কমলে কৃষি কল সেন্টার ১৬১২৩ বা উপজেলা কৃষি অফিসারের সাথে যোগাযোগ করুন।';
 
 /** Crop aliases so "paddy", "ধান" and "rice" all match a chunk tagged "rice". */
 const CROP_ALIASES = {
@@ -117,6 +129,7 @@ export class KnowledgeBase {
     return {
       status: 'no_verified_match',
       reason,
+      guidance_source: 'general_knowledge',
       message: SAFE_FALLBACK_MESSAGE,
       message_bn: SAFE_FALLBACK_MESSAGE_BN,
       results: [],
@@ -150,7 +163,7 @@ export class KnowledgeBase {
     // brand) means we cannot ground the answer: refuse rather than guess.
     const unknownTerms = salient.filter((t) => !this.vocabulary.has(t));
     if (unknownTerms.length) {
-      return this.fallback('unknown_terms', { unknown_terms: unknownTerms });
+      return this.fallback('unknown_terms', { unknown_terms: unknownTerms, message: UNKNOWN_PRODUCT_MESSAGE });
     }
 
     const searchText = salient.length ? salient.join(' ') : topicText;

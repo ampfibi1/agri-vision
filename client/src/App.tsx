@@ -12,7 +12,8 @@ import {
   Send,
   Settings,
   Trash2,
-  Video
+  Video,
+  Leaf
 } from 'lucide-react';
 import { DiagnosisCard } from './components/DiagnosisCard';
 import { SettingsModal } from './components/SettingsModal';
@@ -45,27 +46,41 @@ function createId() {
 }
 
 
-/** Short on-screen note when the live assistant checks the leaf or the verified manuals. */
+/** Short on-screen note when the live assistant examines a leaf or checks the manuals. */
 function describeToolActivity(activity: ToolActivity, language: Language): string | null {
   const bn = language === 'bn';
   if (activity.name === 'diagnose_crop_disease') {
-    if (activity.phase === 'start') return bn ? '🔍 পাতার ছবি পরীক্ষা করা হচ্ছে…' : '🔍 Checking the leaf photo…';
+    if (activity.phase === 'start') return null;
     const r = activity.result;
-    if (r?.status === 'ok' && r.disease_name) {
-      const pct = Math.round((r.confidence ?? 0) * 100);
-      return bn ? `🔍 সম্ভাব্য রোগ: ${r.disease_name} (${pct}% নিশ্চিত)` : `🔍 Likely: ${r.disease_name} (${pct}% confident)`;
+    const n = r?.leaves_checked ?? 0;
+    switch (r?.status) {
+      case 'need_more_leaves':
+        return bn ? `🍃 ${n}টি পাতা দেখা হয়েছে, আরেকটি আক্রান্ত পাতা দেখান` : `🍃 ${n} leaves checked, show another affected leaf`;
+      case 'leaf_rejected':
+        return bn ? '🍃 পাতাটা পরিষ্কার দেখা যায়নি, আরও কাছে ও আলোতে ধরুন' : '🍃 Leaf unclear: hold it closer, in good light';
+      case 'same_leaf':
+        return bn ? '🍃 এটা আগের পাতা, অন্য একটি পাতা দেখান' : '🍃 Same leaf as before, show a different one';
+      case 'ok': {
+        if (!r.disease_name) return null;
+        const pct = Math.round((r.confidence ?? 0) * 100);
+        return bn
+          ? `✅ রোগ নিশ্চিত: ${r.disease_name} (${n}টি পাতা দেখে, ${pct}% নিশ্চিত)`
+          : `✅ Confirmed: ${r.disease_name} (${n} leaves, ${pct}% confident)`;
+      }
+      case 'inconclusive':
+        return bn ? '⚠️ পাতাগুলো দেখে নিশ্চিত হওয়া যায়নি, কৃষি অফিসারকে দেখান বা ১৬১২৩ এ কল করুন' : '⚠️ Leaves did not agree: show the plant to an officer or call 16123';
+      case 'low_confidence':
+        return bn ? '🔍 ছবি পরিষ্কার নয়, পাতাটা আরও কাছে ও আলোতে ধরুন' : '🔍 Image unclear: hold the leaf closer, in good light';
+      default:
+        return null;
     }
-    if (r?.status === 'low_confidence') {
-      return bn ? '🔍 ছবি পরিষ্কার নয়, পাতাটা আরও কাছে ও আলোতে ধরুন' : '🔍 Image unclear: hold the leaf closer, in good light';
-    }
-    return null;
   }
   if (activity.name === 'query_agricultural_knowledge_base' && activity.phase === 'done') {
     const r = activity.result;
     if (r?.status === 'ok' && r.sources?.length) {
       return bn ? `📘 যাচাইকৃত সূত্র: ${r.sources[0]}` : `📘 Verified source: ${r.sources[0]}`;
     }
-    return bn ? '📘 যাচাইকৃত নির্দেশিকায় তথ্য পাওয়া যায়নি' : '📘 No verified guidance found';
+    return bn ? '📘 সাধারণ পরামর্শ (প্যাকেটের মাত্রা মেনে চলুন)' : '📘 General guidance (follow the label dose)';
   }
   return null;
 }
@@ -97,6 +112,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<ExhibitionSettings>(() => loadSettings());
   const [serverHint, setServerHint] = useState<string>('');
+  const [leafExam, setLeafExam] = useState<{ checked: number; needed: number; done: boolean } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -156,6 +172,7 @@ export default function App() {
 
   const stopEverything = async () => {
     stopSpeaking();
+    setLeafExam(null);
     if (liveCtrlRef.current) {
       await liveCtrlRef.current.stop();
       liveCtrlRef.current = null;
@@ -247,6 +264,14 @@ export default function App() {
         onMicLevel: (lvl) => setMicLevel(lvl),
         onAiSpeakingChange: (speaking) => setAiSpeaking(speaking),
         onToolActivity: (activity) => {
+          if (activity.name === 'diagnose_crop_disease' && activity.phase === 'done' && activity.result) {
+            const r = activity.result;
+            setLeafExam({
+              checked: r.leaves_checked ?? 0,
+              needed: r.leaves_needed ?? 5,
+              done: r.status === 'ok' || r.status === 'inconclusive'
+            });
+          }
           const text = describeToolActivity(activity, language);
           if (!text) return;
           setTurns((prev) => [
@@ -487,9 +512,9 @@ export default function App() {
           </div>
         )}
 
-        <div className="grid gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
           {/* Left Column / Mobile Camera Screen: Live Crop Camera Viewfinder & Farmer Controls */}
-          <section className={`lg:col-span-6 ${mobileScreen === 'camera' ? 'block' : 'hidden lg:block'}`}>
+          <section className={`min-w-0 lg:col-span-6 ${mobileScreen === 'camera' ? 'block' : 'hidden lg:block'}`}>
             <div className="overflow-hidden rounded-2xl border border-[#1A2218]/12 bg-[#141A13] shadow-[0_2px_10px_rgba(26,34,24,0.08)]">
               <div className="relative h-[46dvh] min-h-[250px] max-h-[440px] w-full overflow-hidden bg-[#141A13] lg:h-auto lg:min-h-0 lg:max-h-none lg:aspect-[4/3]">
                 <video
@@ -527,6 +552,41 @@ export default function App() {
                     <p className="mt-2 max-w-sm text-xs leading-relaxed text-white/80">
                       {t.cameraPromptDesc}
                     </p>
+                  </div>
+                )}
+
+                {liveStatus === 'live' && (
+                  <div className="absolute left-3 top-3 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        liveCtrlRef.current?.sendTextTurn(
+                          language === 'bn'
+                            ? 'এই পাতাটা এখন পরীক্ষা করুন।'
+                            : 'Please examine this leaf now.'
+                        )
+                      }
+                      className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-[#1F6B3B] px-3.5 text-sm font-medium text-white shadow-md active:scale-[0.98]"
+                    >
+                      <Leaf className="h-4 w-4" strokeWidth={1.75} />
+                      <span>{language === 'bn' ? 'এই পাতা দেখুন' : 'Check this leaf'}</span>
+                    </button>
+                    {leafExam && !leafExam.done && (
+                      <div
+                        className="flex items-center gap-1.5 rounded-lg bg-[#141A13]/75 px-2.5 py-1.5 text-xs text-white backdrop-blur-sm"
+                        aria-label={`${leafExam.checked}/${leafExam.needed}`}
+                      >
+                        {Array.from({ length: leafExam.needed }, (_, i) => (
+                          <span
+                            key={i}
+                            className={`h-2 w-2 rounded-full ${i < leafExam.checked ? 'bg-[#4ADE80]' : 'bg-white/30'}`}
+                          />
+                        ))}
+                        <span className="ml-1 tabular-nums">
+                          {language === 'bn' ? `পাতা ${leafExam.checked}/${leafExam.needed}` : `Leaf ${leafExam.checked}/${leafExam.needed}`}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -678,7 +738,7 @@ export default function App() {
           </section>
 
           {/* Right Column / Mobile Sub-screens: Field Notebook (Diagnosis Card, Conversation, Saved History) */}
-          <section className={`lg:col-span-6 ${mobileScreen !== 'camera' ? 'block' : 'hidden lg:block'}`}>
+          <section className={`min-w-0 lg:col-span-6 ${mobileScreen !== 'camera' ? 'block' : 'hidden lg:block'}`}>
             <div className="hidden items-center gap-1 rounded-xl border border-[#1A2218]/10 bg-white p-1 lg:flex">
               {(
                 [
@@ -787,13 +847,13 @@ export default function App() {
                       value={questionInput}
                       onChange={(e) => setQuestionInput(e.target.value)}
                       placeholder={t.askPlaceholder}
-                      className="h-12 flex-1 rounded-xl border border-[#1A2218]/15 bg-[#F7F6F2] px-3.5 text-base text-[#1A2218] outline-none focus:border-[#1F6B3B] sm:h-11 sm:text-sm"
+                      className="h-12 min-w-0 flex-1 rounded-xl border border-[#1A2218]/15 bg-[#F7F6F2] px-3.5 text-base text-[#1A2218] outline-none focus:border-[#1F6B3B] sm:h-11 sm:text-sm"
                     />
                     <button
                       type="submit"
                       disabled={askingText || !questionInput.trim()}
                       aria-label={t.send}
-                      className="inline-flex h-12 items-center gap-1.5 rounded-xl bg-[#1F6B3B] px-4 text-xs font-medium text-white transition-colors hover:bg-[#195830] disabled:opacity-50 sm:h-11"
+                      className="inline-flex h-12 shrink-0 items-center gap-1.5 rounded-xl bg-[#1F6B3B] px-4 text-xs font-medium text-white transition-colors hover:bg-[#195830] disabled:opacity-50 sm:h-11"
                     >
                       <Send className="h-4 w-4" strokeWidth={1.75} />
                       <span>{t.send}</span>
@@ -882,7 +942,7 @@ export default function App() {
           <button
             type="button"
             onClick={() => setMobileScreen('camera')}
-            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-xs font-medium transition-colors ${
               mobileScreen === 'camera'
                 ? 'bg-[#1F6B3B]/10 text-[#1F6B3B]'
                 : 'text-[#4F5B4B] hover:bg-[#F7F6F2]'
@@ -898,7 +958,7 @@ export default function App() {
               setActiveTab('diagnosis');
               setMobileScreen('diagnosis');
             }}
-            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-xs font-medium transition-colors ${
               mobileScreen === 'diagnosis'
                 ? 'bg-[#1F6B3B]/10 text-[#1F6B3B]'
                 : 'text-[#4F5B4B] hover:bg-[#F7F6F2]'
@@ -917,7 +977,7 @@ export default function App() {
               setActiveTab('chat');
               setMobileScreen('chat');
             }}
-            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-xs font-medium transition-colors ${
               mobileScreen === 'chat'
                 ? 'bg-[#1F6B3B]/10 text-[#1F6B3B]'
                 : 'text-[#4F5B4B] hover:bg-[#F7F6F2]'
@@ -938,7 +998,7 @@ export default function App() {
               setActiveTab('history');
               setMobileScreen('history');
             }}
-            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-1.5 text-[11px] font-medium transition-colors ${
+            className={`relative flex flex-col items-center justify-center gap-1 rounded-xl py-2 text-xs font-medium transition-colors ${
               mobileScreen === 'history'
                 ? 'bg-[#1F6B3B]/10 text-[#1F6B3B]'
                 : 'text-[#4F5B4B] hover:bg-[#F7F6F2]'

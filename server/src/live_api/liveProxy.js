@@ -50,6 +50,8 @@ function summarizeToolResult(name, result) {
   if (name === 'diagnose_crop_disease') {
     return {
       status: result.status,
+      leaves_checked: result.leaves_checked,
+      leaves_needed: result.leaves_needed,
       disease_name: result.disease_name,
       confidence: result.confidence,
       severity: result.severity,
@@ -97,6 +99,7 @@ class LiveProxySession {
       knowledgeBase: deps.knowledgeBase,
       classify: deps.classify,
       threshold: deps.config.visionConfidenceThreshold ?? 0.75,
+      examOptions: deps.examOptions,
       getHiResFrame: () => this.getHiResFrame()
     });
   }

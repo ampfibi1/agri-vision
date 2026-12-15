@@ -45,10 +45,10 @@ The live voice/camera session now runs through the server (`ws /api/live`), so t
 | Piece | Where | What it does |
 | :--- | :--- | :--- |
 | Live proxy | `server/src/live_api/` | Relays 16 kHz mic audio and 1 FPS camera frames to `gemini-4-live` (`@google/genai` ≥ 3.2, `v1beta`), streams 24 kHz speech + captions back, relays barge-in, and auto-resumes the session on dropped rural connections. |
-| Verified knowledge (RAG) | `server/src/rag/`, `server/data/rag/` | `query_agricultural_knowledge_base` tool: hybrid keyword + embedding search over verified manuals. No match means the assistant says so and refers the farmer to the Upazila Agriculture Officer / 16123. |
-| Vision tool | `server/src/vision_tools/` | `diagnose_crop_disease` tool: classifies a fresh full-resolution still. Confidence below 0.75 means "hold it closer in daylight"; at or above 0.75 it looks up verified treatment automatically. Uses Gemini vision unless `VISION_MODEL_URL` points to a dedicated classifier. |
+| Verified knowledge (RAG) | `server/src/rag/`, `server/data/rag/` | `query_agricultural_knowledge_base` tool: hybrid keyword + embedding search over verified manuals. When a manual covers the disease, the assistant quotes it and names the source. When none does, it gives the commonly used medicine and dose, clearly labelled as general guidance, with "follow the label dose", mask/gloves and 16123 reminders. |
+| Doctor-style vision exam | `server/src/vision_tools/` | `diagnose_crop_disease` examines one close-up leaf per call on a fresh full-resolution still. Unclear leaves are retaken. The disease is confirmed only after 5 leaves (up to 6) agree on at least 2/3 with average confidence ≥ 0.75; then the treatment lookup runs. Mixed results after 6 leaves refer the farmer to an officer. Uses Gemini vision unless `VISION_MODEL_URL` points to a dedicated classifier. |
 
-**Adding verified manuals:** see [`server/data/rag/README.md`](server/data/rag/README.md), then run `npm run rag:ingest`. Until manuals are added, every treatment question gets the safe referral answer.
+**Adding verified manuals:** see [`server/data/rag/README.md`](server/data/rag/README.md), then run `npm run rag:ingest`. Verified manual text always takes priority over the assistant's general guidance.
 
 **Secret check:** `npm run check:secrets` (also runs in CI) fails if an API key appears in source or the client bundle.
 
