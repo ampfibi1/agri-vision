@@ -121,6 +121,8 @@ describe('Gemini Live WebSocket proxy (Section 8 check 2: Live API loop)', () =>
       assert.deepEqual(config.outputAudioTranscription, {});
       assert.deepEqual(config.inputAudioTranscription, {});
       assert.deepEqual(config.sessionResumption, {});
+      assert.equal(config.speechConfig.voiceConfig.prebuiltVoiceConfig.voiceName, 'Charon', 'male voice');
+      assert.match(config.systemInstruction, /Your name is Tamjid/);
       assert.deepEqual(
         config.tools[0].functionDeclarations.map((d) => d.name),
         ['diagnose_crop_disease', 'query_agricultural_knowledge_base']
