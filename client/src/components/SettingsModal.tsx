@@ -21,8 +21,6 @@ export function SettingsModal({
   onReset
 }: SettingsModalProps) {
   const [apiBaseUrl, setApiBaseUrl] = useState(settings.apiBaseUrl);
-  const [directApiKey, setDirectApiKey] = useState(settings.directApiKey);
-  const [liveModel, setLiveModel] = useState(settings.liveModel);
   const t = COPY[language];
 
   if (!open) return null;
@@ -56,7 +54,7 @@ export function SettingsModal({
           className="mt-4 space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            onSave({ apiBaseUrl, directApiKey, liveModel });
+            onSave({ apiBaseUrl });
             onClose();
           }}
         >
@@ -67,28 +65,6 @@ export function SettingsModal({
               value={apiBaseUrl}
               onChange={(e) => setApiBaseUrl(e.target.value)}
               placeholder="http://192.168.0.100:3001"
-              className="mt-1.5 w-full rounded-lg border border-[#1A2218]/15 bg-[#F7F6F2] px-3 py-2 text-sm text-[#1A2218] outline-none focus:border-[#1F6B3B]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#4F5B4B]">{t.directKeyLabel}</label>
-            <input
-              type="password"
-              value={directApiKey}
-              onChange={(e) => setDirectApiKey(e.target.value)}
-              placeholder="AIza..."
-              className="mt-1.5 w-full rounded-lg border border-[#1A2218]/15 bg-[#F7F6F2] px-3 py-2 text-sm text-[#1A2218] outline-none focus:border-[#1F6B3B]"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#4F5B4B]">{t.liveModelLabel}</label>
-            <input
-              type="text"
-              value={liveModel}
-              onChange={(e) => setLiveModel(e.target.value)}
-              placeholder="gemini-4-live"
               className="mt-1.5 w-full rounded-lg border border-[#1A2218]/15 bg-[#F7F6F2] px-3 py-2 text-sm text-[#1A2218] outline-none focus:border-[#1F6B3B]"
             />
           </div>

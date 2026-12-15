@@ -18,7 +18,7 @@ import { DiagnosisCard } from './components/DiagnosisCard';
 import { SettingsModal } from './components/SettingsModal';
 import { speakText, stopSpeaking } from './lib/audio';
 import { askAgriQuestion, checkServerHealth, diagnosePlantSnapshot } from './lib/diagnoseApi';
-import { GeminiLiveController } from './lib/geminiLive';
+import { GeminiLiveController, type ToolActivity } from './lib/geminiLive';
 import { BANGLADESH_CROPS, COPY, getSeverityMeta } from './lib/i18n';
 import {
   clearHistory,
@@ -42,6 +42,32 @@ type MobileScreen = 'camera' | 'diagnosis' | 'chat' | 'history';
 
 function createId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+
+/** Short on-screen note when the live assistant checks the leaf or the verified manuals. */
+function describeToolActivity(activity: ToolActivity, language: Language): string | null {
+  const bn = language === 'bn';
+  if (activity.name === 'diagnose_crop_disease') {
+    if (activity.phase === 'start') return bn ? '🔍 পাতার ছবি পরীক্ষা করা হচ্ছে…' : '🔍 Checking the leaf photo…';
+    const r = activity.result;
+    if (r?.status === 'ok' && r.disease_name) {
+      const pct = Math.round((r.confidence ?? 0) * 100);
+      return bn ? `🔍 সম্ভাব্য রোগ: ${r.disease_name} (${pct}% নিশ্চিত)` : `🔍 Likely: ${r.disease_name} (${pct}% confident)`;
+    }
+    if (r?.status === 'low_confidence') {
+      return bn ? '🔍 ছবি পরিষ্কার নয়, পাতাটা আরও কাছে ও আলোতে ধরুন' : '🔍 Image unclear: hold the leaf closer, in good light';
+    }
+    return null;
+  }
+  if (activity.name === 'query_agricultural_knowledge_base' && activity.phase === 'done') {
+    const r = activity.result;
+    if (r?.status === 'ok' && r.sources?.length) {
+      return bn ? `📘 যাচাইকৃত সূত্র: ${r.sources[0]}` : `📘 Verified source: ${r.sources[0]}`;
+    }
+    return bn ? '📘 যাচাইকৃত নির্দেশিকায় তথ্য পাওয়া যায়নি' : '📘 No verified guidance found';
+  }
+  return null;
 }
 
 export default function App() {
@@ -88,11 +114,11 @@ export default function App() {
     let active = true;
     checkServerHealth(settings).then((res) => {
       if (!active) return;
-      if (!res.reachable && !settings.directApiKey) {
+      if (!res.reachable) {
         setServerHint(
           language === 'bn'
-            ? 'ব্যাকএন্ড সার্ভারের সাথে সংযোগ পাওয়া যায়নি। সেটিংস থেকে সার্ভার বা কী যাচাই করুন'
-            : 'Backend server unreachable. Check server URL or demo key in Settings'
+            ? 'ব্যাকএন্ড সার্ভারের সাথে সংযোগ পাওয়া যায়নি। সেটিংস থেকে সার্ভারের ঠিকানা যাচাই করুন'
+            : 'Backend server unreachable. Check the server URL in Settings'
         );
       } else if (res.reachable && !res.geminiConfigured) {
         setServerHint(
@@ -219,7 +245,15 @@ export default function App() {
           }
         },
         onMicLevel: (lvl) => setMicLevel(lvl),
-        onAiSpeakingChange: (speaking) => setAiSpeaking(speaking)
+        onAiSpeakingChange: (speaking) => setAiSpeaking(speaking),
+        onToolActivity: (activity) => {
+          const text = describeToolActivity(activity, language);
+          if (!text) return;
+          setTurns((prev) => [
+            ...prev,
+            { id: createId(), role: 'system', text, timestamp: new Date().toISOString() }
+          ]);
+        }
       });
 
       liveCtrlRef.current = controller;
@@ -696,7 +730,12 @@ export default function App() {
                       <p className="py-8 text-center text-sm text-[#4F5B4B]">{t.emptyChat}</p>
                     )}
 
-                    {turns.map((turn) => (
+                    {turns.map((turn) =>
+                      turn.role === 'system' ? (
+                        <p key={turn.id} className="text-center text-[11px] text-[#727E6D]">
+                          {turn.text}
+                        </p>
+                      ) : (
                       <div
                         key={turn.id}
                         className={`flex flex-col ${
@@ -716,7 +755,8 @@ export default function App() {
                           {turn.text}
                         </div>
                       </div>
-                    ))}
+                      )
+                    )}
 
                     {draftFarmerText && (
                       <div className="flex flex-col items-end">

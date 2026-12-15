@@ -37,7 +37,6 @@ export interface ScanRecord {
 }
 
 export interface ExhibitionSettings {
+  /** Agri-Vision server URL. The Gemini key lives only on that server. */
   apiBaseUrl: string;
-  directApiKey: string;
-  liveModel: string;
 }

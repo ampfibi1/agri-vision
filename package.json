@@ -7,7 +7,9 @@
     "dev": "node scripts/dev.mjs",
     "build": "npm --prefix client run build",
     "test": "npm --prefix server test",
-    "cap:sync": "npm --prefix client run build && npm --prefix client run cap:sync"
+    "cap:sync": "npm --prefix client run build && npm --prefix client run cap:sync",
+    "check:secrets": "node scripts/check-secrets.mjs",
+    "rag:ingest": "npm --prefix server run rag:ingest"
   },
   "engines": {
     "node": ">=18.0.0"
