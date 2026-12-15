@@ -6,13 +6,16 @@
 
 import { Behavior } from '@google/genai';
 import { diagnoseCropDisease } from '../vision_tools/diagnoseCropDisease.js';
+import { LeafExamination } from '../vision_tools/examination.js';
 
 export const AGRICULTURAL_TOOLS = [
   {
     functionDeclarations: [
       {
         name: 'diagnose_crop_disease',
-        description: 'Run CV model on the latest high-res crop image.',
+        description:
+          'Examine ONE affected leaf: runs the CV model on a fresh high-res photo of the leaf now in front of the camera. ' +
+          'Call once per leaf. The disease is only confirmed after 5-6 different leaves agree; the result says how many leaves are checked and what to ask for next.',
         // BLOCKING: the model waits for the result instead of talking over it,
         // which keeps it from guessing a disease before the classifier answers.
         behavior: Behavior.BLOCKING,
@@ -20,7 +23,11 @@ export const AGRICULTURAL_TOOLS = [
           type: 'OBJECT',
           properties: {
             crop_type: { type: 'STRING', description: 'e.g. rice, potato' },
-            symptom_notes: { type: 'STRING', description: 'Spots or wilt' }
+            symptom_notes: { type: 'STRING', description: 'Spots or wilt' },
+            start_new_examination: {
+              type: 'BOOLEAN',
+              description: 'true when the farmer shows a different plant or problem and earlier leaves should be discarded'
+            }
           },
           required: ['crop_type']
         }
@@ -50,10 +57,12 @@ export const AGRICULTURAL_TOOLS = [
  * @param {Function} deps.getHiResFrame  async () => { data, mimeType } | null
  * @param {number} deps.threshold
  */
-export function createToolRouter({ knowledgeBase, classify, getHiResFrame, threshold }) {
+export function createToolRouter({ knowledgeBase, classify, getHiResFrame, threshold, examOptions = {} }) {
+  // One doctor-style examination per live session.
+  const examination = new LeafExamination({ threshold, ...examOptions });
   const handlers = {
     diagnose_crop_disease: (args) =>
-      diagnoseCropDisease(args, { getImage: getHiResFrame, classify, knowledgeBase, threshold }),
+      diagnoseCropDisease(args, { getImage: getHiResFrame, classify, knowledgeBase, threshold, examination }),
     query_agricultural_knowledge_base: (args) => knowledgeBase.query(args || {})
   };
 

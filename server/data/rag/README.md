@@ -1,9 +1,11 @@
 # Verified agricultural knowledge base (RAG corpus)
 
-The live assistant may only give treatment, pesticide, fungicide, fertilizer or
-dosage advice that comes from documents in `corpus/`. While `corpus/` is empty,
-every treatment question gets the safe answer ("no verified guidance, contact
-your Upazila Agriculture Officer or call 16123").
+When a document in `corpus/` covers a disease, the live assistant quotes its
+medicines, doses and safety intervals and names the source. When nothing
+matches, it falls back to commonly used treatment from its own knowledge,
+labelled as general guidance ("follow the dose on the product label, call 16123
+if it does not improve"). Adding verified manuals replaces that general
+guidance with checked text.
 
 ## Adding a source
 

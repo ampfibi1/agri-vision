@@ -17,6 +17,8 @@ export interface ToolActivity {
   phase: 'start' | 'done';
   result?: {
     status?: string;
+    leaves_checked?: number;
+    leaves_needed?: number;
     disease_name?: string;
     confidence?: number;
     severity?: string;

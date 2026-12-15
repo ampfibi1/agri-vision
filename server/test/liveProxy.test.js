@@ -99,8 +99,8 @@ function baseDeps(fake, overrides = {}) {
       }
     },
     classify: async ({ imageBase64 }) =>
-      imageBase64 === JPEG_HI
-        ? { disease_name: 'blast', confidence: 0.9, severity: 'moderate' }
+      imageBase64.startsWith(JPEG_HI)
+        ? { disease_name: 'blast', confidence: 0.9, severity: 'moderate', image_quality: 'good' }
         : { disease_name: 'blast', confidence: 0.3, severity: 'unclear' },
     hiResWaitMs: 1000,
     ...overrides
@@ -160,25 +160,31 @@ describe('Gemini Live WebSocket proxy (Section 8 check 2: Live API loop)', () =>
     });
   });
 
-  it('runs diagnose_crop_disease on a fresh hi-res frame and answers with send_tool_response', async () => {
+  it('examines 5 leaves on fresh hi-res frames before confirming, then answers with send_tool_response', async () => {
     const fake = createFakeGemini();
     await withProxy(baseDeps(fake), async ({ send, next }) => {
       send({ type: 'start' });
       await next((m) => m.status === 'live');
-      fake.last().callbacks.onmessage({
-        toolCall: { functionCalls: [{ id: 'fc1', name: 'diagnose_crop_disease', args: { crop_type: 'rice' } }] }
-      });
-      const req = await next((m) => m.type === 'requestHiRes');
-      send({ type: 'hires', requestId: req.requestId, data: JPEG_HI });
-      const done = await next((m) => m.type === 'tool' && m.phase === 'done');
-      assert.equal(done.result.status, 'ok');
+      for (let leaf = 1; leaf <= 5; leaf++) {
+        fake.last().callbacks.onmessage({
+          toolCall: { functionCalls: [{ id: `fc${leaf}`, name: 'diagnose_crop_disease', args: { crop_type: 'rice' } }] }
+        });
+        const req = await next((m) => m.type === 'requestHiRes');
+        send({ type: 'hires', requestId: req.requestId, data: `${JPEG_HI}-leaf${leaf}` });
+        const done = await next((m) => m.type === 'tool' && m.phase === 'done');
+        assert.equal(done.result.leaves_checked, leaf);
+        assert.equal(done.result.status, leaf < 5 ? 'need_more_leaves' : 'ok');
+      }
       await tick();
-      const [resp] = fake.last().toolResponses;
-      const fr = resp.functionResponses[0];
-      assert.equal(fr.id, 'fc1');
-      assert.equal(fr.name, 'diagnose_crop_disease');
-      assert.equal(fr.response.confidence, 0.9);
-      assert.equal(fr.response.verified_treatment.status, 'ok');
+      const responses = fake.last().toolResponses.map((r) => r.functionResponses[0]);
+      assert.deepEqual(responses.map((r) => r.id), ['fc1', 'fc2', 'fc3', 'fc4', 'fc5']);
+      const final = responses[4].response;
+      assert.equal(final.confirmed, true);
+      assert.equal(final.disease_name, 'blast');
+      assert.equal(final.leaves_agreeing, 5);
+      assert.equal(final.confidence, 0.9);
+      assert.equal(final.verified_treatment.status, 'ok');
+      assert.equal(responses[0].response.disease_name, undefined, 'no disease named before confirmation');
     });
   });
 
@@ -195,7 +201,7 @@ describe('Gemini Live WebSocket proxy (Section 8 check 2: Live API loop)', () =>
       await next((m) => m.type === 'tool' && m.phase === 'done');
       await tick();
       const fr = fake.last().toolResponses[0].functionResponses[0];
-      assert.equal(fr.response.status, 'low_confidence');
+      assert.equal(fr.response.status, 'leaf_rejected');
     });
   });
 

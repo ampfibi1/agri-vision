@@ -8,6 +8,10 @@
  *   - confidence <  threshold: return { status: "low_confidence", confidence }
  *     so the assistant asks for a closer, sharper, better-lit view.
  *
+ * In a live session an `examination` is passed: each call then examines ONE
+ * leaf and the disease is only confirmed after 5-6 leaves agree (see
+ * examination.js). The REST endpoint uses the single-image gate above.
+ *
  * Classifier backends:
  *   1. VISION_MODEL_URL set -> POST to a dedicated CV model service
  *      (EfficientNet / ViT / YOLOv8). Expected response JSON:
@@ -40,6 +44,10 @@ const VISION_PROMPT = (cropType, notes) =>
   } plant.${notes ? ` Farmer-reported symptoms: ${notes}.` : ''}
 Be strict about image quality: if the leaf is blurry, dark, far away or not visible, set image_quality accordingly and confidence below 0.5.
 Return JSON only.`;
+
+function normalize(s) {
+  return String(s || '').trim().toLowerCase();
+}
 
 function clamp01(n) {
   const x = Number(n);
@@ -91,9 +99,24 @@ export async function classifyWithEndpoint({ url, apiKey, imageBase64, mimeType,
  * @param {object}   deps.knowledgeBase  KnowledgeBase instance (for the >= threshold RAG hand-off)
  * @param {number}   [deps.threshold=0.75]
  */
-export async function diagnoseCropDisease(args = {}, { getImage, classify, knowledgeBase, threshold = 0.75 }) {
+export async function diagnoseCropDisease(
+  args = {},
+  { getImage, classify, knowledgeBase, threshold = 0.75, examination = null }
+) {
   const cropType = String(args.crop_type || '').trim();
   const symptomNotes = String(args.symptom_notes || '').trim();
+
+  // Doctor-style flow: a new examination starts when asked, when the crop
+  // changes, or after the previous one reached a conclusion.
+  if (
+    examination &&
+    (args.start_new_examination === true ||
+      examination.concluded ||
+      (cropType && examination.cropType && cropType.toLowerCase() !== examination.cropType.toLowerCase()))
+  ) {
+    examination.reset(cropType);
+  }
+  if (examination && !examination.cropType) examination.cropType = cropType;
 
   const image = await getImage();
   if (!image?.data) {
@@ -114,6 +137,18 @@ export async function diagnoseCropDisease(args = {}, { getImage, classify, knowl
       message:
         'The diagnosis model could not process the image. Do not guess a disease. Ask the farmer to try again or contact their Upazila Agriculture Officer / 16123.'
     };
+  }
+
+  if (examination) {
+    const imageKey = `${image.data.length}:${image.data.slice(-64)}`;
+    const step = examination.addLeaf(raw, imageKey);
+    if (step.status !== 'ok') return step;
+    const result = { ...step, model: raw.backend || 'unknown' };
+    if (normalize(result.disease_name) === 'healthy') return result;
+    const treatment = knowledgeBase
+      ? await knowledgeBase.query({ crop: cropType || raw.crop_detected || '', topic: result.disease_name })
+      : null;
+    return { ...result, verified_treatment: treatment };
   }
 
   const confidence = Number(clamp01(raw.confidence).toFixed(2));
