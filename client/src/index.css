@@ -5,12 +5,14 @@
     font-family: "Noto Sans Bengali", "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
     -webkit-tap-highlight-color: transparent;
     overscroll-behavior-y: contain;
+    overflow-x: hidden;
   }
 
   body {
-    background-color: #F7F6F2;
-    color: #1A2218;
+    background-color: #F4F8F5;
+    color: #0F2417;
     margin: 0;
+    overflow-x: hidden;
     touch-action: manipulation;
   }
 }
