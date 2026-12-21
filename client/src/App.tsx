@@ -12,13 +12,14 @@ import {
   Send,
   Settings,
   Trash2,
-  Video
+  Video,
+  Leaf
 } from 'lucide-react';
 import { DiagnosisCard, MedicineInteractiveList } from './components/DiagnosisCard';
 import { SettingsModal } from './components/SettingsModal';
 import { speakText, stopSpeaking } from './lib/audio';
 import { askAgriQuestion, checkServerHealth, diagnosePlantSnapshot } from './lib/diagnoseApi';
-import { GeminiLiveController } from './lib/geminiLive';
+import { GeminiLiveController, type ToolActivity } from './lib/geminiLive';
 import { BANGLADESH_COMMON_MEDICINES, BANGLADESH_CROPS, COPY, getSeverityMeta } from './lib/i18n';
 import {
   clearHistory,
@@ -42,6 +43,46 @@ type MobileScreen = 'camera' | 'diagnosis' | 'chat' | 'history';
 
 function createId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+
+/** Short on-screen note when the live assistant examines a leaf or checks the manuals. */
+function describeToolActivity(activity: ToolActivity, language: Language): string | null {
+  const bn = language === 'bn';
+  if (activity.name === 'diagnose_crop_disease') {
+    if (activity.phase === 'start') return null;
+    const r = activity.result;
+    const n = r?.leaves_checked ?? 0;
+    switch (r?.status) {
+      case 'need_more_leaves':
+        return bn ? `🍃 ${n}টি পাতা দেখা হয়েছে, আরেকটি আক্রান্ত পাতা দেখান` : `🍃 ${n} leaves checked, show another affected leaf`;
+      case 'leaf_rejected':
+        return bn ? '🍃 পাতাটা পরিষ্কার দেখা যায়নি, আরও কাছে ও আলোতে ধরুন' : '🍃 Leaf unclear: hold it closer, in good light';
+      case 'same_leaf':
+        return bn ? '🍃 এটা আগের পাতা, অন্য একটি পাতা দেখান' : '🍃 Same leaf as before, show a different one';
+      case 'ok': {
+        if (!r.disease_name) return null;
+        const pct = Math.round((r.confidence ?? 0) * 100);
+        return bn
+          ? `✅ রোগ নিশ্চিত: ${r.disease_name} (${n}টি পাতা দেখে, ${pct}% নিশ্চিত)`
+          : `✅ Confirmed: ${r.disease_name} (${n} leaves, ${pct}% confident)`;
+      }
+      case 'inconclusive':
+        return bn ? '⚠️ পাতাগুলো দেখে নিশ্চিত হওয়া যায়নি, কৃষি অফিসারকে দেখান বা ১৬১২৩ এ কল করুন' : '⚠️ Leaves did not agree: show the plant to an officer or call 16123';
+      case 'low_confidence':
+        return bn ? '🔍 ছবি পরিষ্কার নয়, পাতাটা আরও কাছে ও আলোতে ধরুন' : '🔍 Image unclear: hold the leaf closer, in good light';
+      default:
+        return null;
+    }
+  }
+  if (activity.name === 'query_agricultural_knowledge_base' && activity.phase === 'done') {
+    const r = activity.result;
+    if (r?.status === 'ok' && r.sources?.length) {
+      return bn ? `📘 যাচাইকৃত সূত্র: ${r.sources[0]}` : `📘 Verified source: ${r.sources[0]}`;
+    }
+    return bn ? '📘 সাধারণ পরামর্শ (প্যাকেটের মাত্রা মেনে চলুন)' : '📘 General guidance (follow the label dose)';
+  }
+  return null;
 }
 
 export default function App() {
@@ -71,6 +112,7 @@ export default function App() {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<ExhibitionSettings>(() => loadSettings());
   const [serverHint, setServerHint] = useState<string>('');
+  const [leafExam, setLeafExam] = useState<{ checked: number; needed: number; done: boolean } | null>(null);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
@@ -88,11 +130,11 @@ export default function App() {
     let active = true;
     checkServerHealth(settings).then((res) => {
       if (!active) return;
-      if (!res.reachable && !settings.directApiKey) {
+      if (!res.reachable) {
         setServerHint(
           language === 'bn'
-            ? 'ব্যাকএন্ড সার্ভারের সাথে সংযোগ পাওয়া যায়নি। সেটিংস থেকে সার্ভার বা কী যাচাই করুন'
-            : 'Backend server unreachable. Check server URL or demo key in Settings'
+            ? 'ব্যাকএন্ড সার্ভারের সাথে সংযোগ পাওয়া যায়নি। সেটিংস থেকে সার্ভারের ঠিকানা যাচাই করুন'
+            : 'Backend server unreachable. Check the server URL in Settings'
         );
       } else if (res.reachable && !res.geminiConfigured) {
         setServerHint(
@@ -130,6 +172,7 @@ export default function App() {
 
   const stopEverything = async () => {
     stopSpeaking();
+    setLeafExam(null);
     if (liveCtrlRef.current) {
       await liveCtrlRef.current.stop();
       liveCtrlRef.current = null;
@@ -223,7 +266,23 @@ export default function App() {
           }
         },
         onMicLevel: (lvl) => setMicLevel(lvl),
-        onAiSpeakingChange: (speaking) => setAiSpeaking(speaking)
+        onAiSpeakingChange: (speaking) => setAiSpeaking(speaking),
+        onToolActivity: (activity) => {
+          if (activity.name === 'diagnose_crop_disease' && activity.phase === 'done' && activity.result) {
+            const r = activity.result;
+            setLeafExam({
+              checked: r.leaves_checked ?? 0,
+              needed: r.leaves_needed ?? 5,
+              done: r.status === 'ok' || r.status === 'inconclusive'
+            });
+          }
+          const text = describeToolActivity(activity, language);
+          if (!text) return;
+          setTurns((prev) => [
+            ...prev,
+            { id: createId(), role: 'system', text, timestamp: new Date().toISOString() }
+          ]);
+        }
       });
 
       liveCtrlRef.current = controller;
@@ -464,7 +523,7 @@ export default function App() {
           </div>
         )}
 
-        <div className="grid gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-12 lg:items-start lg:gap-6">
           {/* Left Column / Mobile Camera Screen: Live Crop Camera Viewfinder & Farmer Controls */}
           <section className={`min-w-0 lg:col-span-6 ${mobileScreen === 'camera' ? 'block' : 'hidden lg:block'}`}>
             <div className="overflow-hidden rounded-2xl border border-[#15803D]/15 bg-[#0E1D13] shadow-[0_4px_14px_rgba(15,36,23,0.08)]">
@@ -504,6 +563,41 @@ export default function App() {
                     <p className="mt-1.5 max-w-xs text-xs leading-[1.6] text-white/85 sm:max-w-sm">
                       {t.cameraPromptDesc}
                     </p>
+                  </div>
+                )}
+
+                {liveStatus === 'live' && (
+                  <div className="absolute left-3 top-3 flex max-w-[calc(100%-4.5rem)] flex-col items-start gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        liveCtrlRef.current?.sendTextTurn(
+                          language === 'bn'
+                            ? 'এই পাতাটা এখন পরীক্ষা করুন।'
+                            : 'Please examine this leaf now.'
+                        )
+                      }
+                      className="inline-flex h-11 items-center gap-1.5 rounded-xl bg-[#1F6B3B] px-3.5 text-sm font-medium text-white shadow-md active:scale-[0.98]"
+                    >
+                      <Leaf className="h-4 w-4" strokeWidth={1.75} />
+                      <span>{language === 'bn' ? 'এই পাতা দেখুন' : 'Check this leaf'}</span>
+                    </button>
+                    {leafExam && !leafExam.done && (
+                      <div
+                        className="flex items-center gap-1.5 rounded-lg bg-[#141A13]/75 px-2.5 py-1.5 text-xs text-white backdrop-blur-sm"
+                        aria-label={`${leafExam.checked}/${leafExam.needed}`}
+                      >
+                        {Array.from({ length: leafExam.needed }, (_, i) => (
+                          <span
+                            key={i}
+                            className={`h-2 w-2 rounded-full ${i < leafExam.checked ? 'bg-[#4ADE80]' : 'bg-white/30'}`}
+                          />
+                        ))}
+                        <span className="ml-1 tabular-nums">
+                          {language === 'bn' ? `পাতা ${leafExam.checked}/${leafExam.needed}` : `Leaf ${leafExam.checked}/${leafExam.needed}`}
+                        </span>
+                      </div>
+                    )}
                   </div>
                 )}
 
@@ -749,7 +843,12 @@ export default function App() {
                       <p className="py-8 text-center text-sm leading-[1.6] text-[#3F5D4A]">{t.emptyChat}</p>
                     )}
 
-                    {turns.map((turn) => (
+                    {turns.map((turn) =>
+                      turn.role === 'system' ? (
+                        <p key={turn.id} className="text-center text-[11px] text-[#727E6D]">
+                          {turn.text}
+                        </p>
+                      ) : (
                       <div
                         key={turn.id}
                         className={`flex flex-col ${
@@ -769,7 +868,8 @@ export default function App() {
                           {turn.text}
                         </div>
                       </div>
-                    ))}
+                      )
+                    )}
 
                     {draftFarmerText && (
                       <div className="flex flex-col items-end">

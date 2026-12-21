@@ -72,12 +72,10 @@ export const COPY = {
     settingsTitle: 'এক্সিবিশন ও সার্ভার সেটিংস',
     settingsDesc: 'সাধারণ কৃষকের জন্য কিছু পরিবর্তনের দরকার নেই। শুধুমাত্র ডেমো বা সার্ভার সংযোগের জন্য',
     apiUrlLabel: 'ব্যাকএন্ড সার্ভার ঠিকানা',
-    directKeyLabel: 'সরাসরি Gemini API Key (ঐচ্ছিক ডেমো)',
-    liveModelLabel: 'লাইভ মডেল',
     saveSettings: 'সংরক্ষণ করুন',
     resetSettings: 'রিসেট',
     youLabel: 'আপনি',
-    aiLabel: 'কৃষি ভিশন',
+    aiLabel: 'তামজিদ',
     listeningBadge: 'শুনছি',
     speakingBadge: 'বলছে'
   },
@@ -133,12 +131,10 @@ export const COPY = {
     settingsTitle: 'Exhibition & Server Settings',
     settingsDesc: 'Farmers do not need to change these. Only for exhibition demo or custom backend URL',
     apiUrlLabel: 'Backend server URL',
-    directKeyLabel: 'Direct Gemini API Key (optional demo)',
-    liveModelLabel: 'Live model',
     saveSettings: 'Save settings',
     resetSettings: 'Reset',
     youLabel: 'Farmer',
-    aiLabel: 'Agri-Vision',
+    aiLabel: 'Tamjid',
     listeningBadge: 'Listening',
     speakingBadge: 'Speaking'
   }

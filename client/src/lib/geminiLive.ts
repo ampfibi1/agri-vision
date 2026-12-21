@@ -1,13 +1,31 @@
-import { GoogleGenAI, Modality, type LiveServerMessage, type Session } from '@google/genai';
 import { arrayBufferToBase64, PcmAudioPlayer } from './audio';
 import type { ExhibitionSettings, Language, LiveStatus } from '../types';
 
-const SYSTEM_INSTRUCTION = `You are "Agri-Vision (কৃষি ভিশন)", a warm, practical Bangladeshi agricultural field advisor assisting farmers in real time via live camera video and voice.
-- Speak natural, everyday Bangladeshi Bangla (বাংলা) by default. If the farmer speaks English, respond in clear English.
-- Keep spoken answers concise (2 to 4 short sentences per turn) so a farmer holding a phone in the field can easily listen and act.
-- Inspect the live video frames carefully for leaf spots, yellowing, curling, fungal growth, stem borer damage, or insects.
-- If the leaf is blurry or too far, politely ask them in Bangla to bring it closer or show the underside of the leaf.
-- Prioritize safe, locally available organic remedies in Bangladesh (নিম তেল, আক্রান্ত পাতা অপসারণ, পানি নিষ্কাশন) and remind them to confirm chemical doses with their Upazila Agriculture Office or Bangladesh Krishi Call Center 16123.`;
+/**
+ * Live voice + camera session through the Agri-Vision server's WebSocket proxy
+ * (`/api/live`). The phone never holds a Gemini key: the server talks to
+ * gemini-4-live, runs the RAG + vision tools, and streams audio back.
+ *
+ * Phone -> server: 16 kHz PCM16 audio, <= 1 FPS low-res JPEG, full-res JPEG on request.
+ * Server -> phone: 24 kHz PCM16 audio, transcripts, barge-in, tool activity.
+ */
+
+export type ToolName = 'diagnose_crop_disease' | 'query_agricultural_knowledge_base' | string;
+
+export interface ToolActivity {
+  name: ToolName;
+  phase: 'start' | 'done';
+  result?: {
+    status?: string;
+    leaves_checked?: number;
+    leaves_needed?: number;
+    disease_name?: string;
+    confidence?: number;
+    severity?: string;
+    treatment_status?: string;
+    sources?: string[];
+  } | null;
+}
 
 export interface LiveSessionCallbacks {
   onStatusChange: (status: LiveStatus, message?: string) => void;
@@ -15,20 +33,50 @@ export interface LiveSessionCallbacks {
   onAssistantTranscript: (text: string, isFinal: boolean) => void;
   onMicLevel: (level: number) => void;
   onAiSpeakingChange: (speaking: boolean) => void;
+  onToolActivity?: (activity: ToolActivity) => void;
+}
+
+type ServerMessage =
+  | { type: 'status'; status: 'connecting' | 'live' | 'reconnecting' | 'closed' }
+  | { type: 'session'; handle: string }
+  | { type: 'audio'; data: string; mimeType: string }
+  | { type: 'inputTranscript'; text: string }
+  | { type: 'outputTranscript'; text: string }
+  | { type: 'interrupted' }
+  | { type: 'turnComplete' }
+  | { type: 'requestHiRes'; requestId: string }
+  | ({ type: 'tool' } & ToolActivity)
+  | { type: 'error'; code?: string; message?: string };
+
+const MAX_CLIENT_RECONNECTS = 5;
+const LOW_RES_WIDTH = 640;
+const HI_RES_MAX_WIDTH = 1600;
+
+export function liveSocketUrl(apiBaseUrl: string): string {
+  const base = apiBaseUrl || window.location.origin;
+  const url = new URL('/api/live', base);
+  url.protocol = url.protocol === 'https:' ? 'wss:' : 'ws:';
+  return url.toString();
 }
 
 export class GeminiLiveController {
-  private session: Session | null = null;
+  private ws: WebSocket | null = null;
   private player: PcmAudioPlayer;
   private audioCtx: AudioContext | null = null;
   private micSource: MediaStreamAudioSourceNode | null = null;
   private workletNode: AudioWorkletNode | null = null;
   private fallbackProcessor: ScriptProcessorNode | null = null;
   private videoTimer: number | null = null;
+  private videoElement: HTMLVideoElement | null = null;
   private muted = false;
   private farmerBuffer = '';
   private assistantBuffer = '';
   private callbacks: LiveSessionCallbacks;
+  private stopped = false;
+  private resumeHandle: string | null = null;
+  private reconnects = 0;
+  private greeted = false;
+  private startOpts: { language: Language; cropHint: string; settings: ExhibitionSettings } | null = null;
 
   constructor(callbacks: LiveSessionCallbacks) {
     this.callbacks = callbacks;
@@ -43,118 +91,16 @@ export class GeminiLiveController {
     settings: ExhibitionSettings;
   }) {
     const { stream, videoElement, language, cropHint, settings } = opts;
+    this.stopped = false;
+    this.greeted = false;
+    this.startOpts = { language, cropHint, settings };
+    this.videoElement = videoElement;
     this.callbacks.onStatusChange('connecting');
 
     try {
-      let apiKey = '';
-      let apiVersion: 'v1alpha' | 'v1beta' = 'v1alpha';
-      let model = settings.liveModel || 'gemini-4-live';
-      let usedTokenEndpoint = false;
-
-      if (settings.directApiKey) {
-        apiKey = settings.directApiKey;
-        apiVersion = 'v1beta';
-      } else {
-        const endpoint = `${settings.apiBaseUrl}/api/live-token`;
-        const resp = await fetch(endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ language, cropHint, model })
-        });
-        const data = await resp.json().catch(() => ({}));
-        if (!resp.ok || !data.token) {
-          throw new Error(
-            data.error ||
-              (language === 'bn'
-                ? 'সার্ভার থেকে লাইভ সংযোগ টোকেন পাওয়া যায়নি'
-                : 'Could not get live session token from server')
-          );
-        }
-        apiKey = data.token;
-        apiVersion = data.apiVersion || 'v1alpha';
-        model = data.model || model;
-        usedTokenEndpoint = true;
-      }
-
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: { apiVersion }
-      });
-
-      const extraHint = [
-        language === 'en'
-          ? 'Prefer clear English unless the farmer speaks Bangla.'
-          : 'Prefer natural Bangladeshi Bangla unless the farmer speaks English.',
-        cropHint ? `Crop focus: ${cropHint}.` : ''
-      ]
-        .filter(Boolean)
-        .join(' ');
-
-      const sessionConfig = usedTokenEndpoint
-        ? {
-            responseModalities: [Modality.AUDIO],
-            inputAudioTranscription: {},
-            outputAudioTranscription: {}
-          }
-        : {
-            responseModalities: [Modality.AUDIO],
-            systemInstruction: `${SYSTEM_INSTRUCTION}\n${extraHint}`,
-            inputAudioTranscription: {},
-            outputAudioTranscription: {},
-            speechConfig: {
-              voiceConfig: {
-                prebuiltVoiceConfig: {
-                  voiceName: 'Aoede'
-                }
-              }
-            }
-          };
-
-      this.session = await ai.live.connect({
-        model,
-        config: sessionConfig,
-        callbacks: {
-          onopen: () => {
-            this.callbacks.onStatusChange('live');
-          },
-          onmessage: (msg: LiveServerMessage) => {
-            this.handleServerMessage(msg);
-          },
-          onerror: (err: ErrorEvent) => {
-            console.error('[GeminiLive] socket error:', err);
-            this.callbacks.onStatusChange('error', err.message || 'Live connection error');
-          },
-          onclose: (ev: CloseEvent) => {
-            if (ev.code !== 1000 && ev.reason) {
-              this.callbacks.onStatusChange('error', ev.reason);
-            } else {
-              this.callbacks.onStatusChange('idle');
-            }
-            this.cleanupMedia();
-          }
-        }
-      });
-
+      await this.openSocket();
       await this.startAudioCapture(stream);
       this.startVideoFrameLoop(videoElement);
-
-      // Greet softly with visual check prompt
-      this.session.sendClientContent({
-        turns: [
-          {
-            role: 'user',
-            parts: [
-              {
-                text:
-                  language === 'en'
-                    ? 'I have turned on my camera to show you my plant. Please greet me briefly and let me know you are ready to listen and inspect.'
-                    : 'আমি আমার ফসলের ভিডিও চালু করেছি। সংক্ষেপে শুভেচ্ছা জানিয়ে বলুন যে আপনি গাছটি দেখতে ও আমার কথা শুনতে প্রস্তুত।'
-              }
-            ]
-          }
-        ],
-        turnComplete: true
-      });
     } catch (err) {
       await this.stop();
       const message = err instanceof Error ? err.message : 'Failed to start live session';
@@ -163,49 +109,163 @@ export class GeminiLiveController {
     }
   }
 
-  private handleServerMessage(msg: LiveServerMessage) {
-    const content = msg.serverContent;
-    if (!content) return;
+  private openSocket(): Promise<void> {
+    const { language, cropHint, settings } = this.startOpts!;
+    return new Promise((resolve, reject) => {
+      let opened = false;
+      const ws = new WebSocket(liveSocketUrl(settings.apiBaseUrl));
+      this.ws = ws;
 
-    if (content.interrupted) {
-      this.player.interrupt();
-      if (this.assistantBuffer.trim()) {
-        this.callbacks.onAssistantTranscript(this.assistantBuffer.trim(), true);
-        this.assistantBuffer = '';
-      }
-    }
-
-    if (content.inputTranscription?.text) {
-      this.farmerBuffer += content.inputTranscription.text;
-      this.callbacks.onFarmerTranscript(this.farmerBuffer.trim(), false);
-    }
-
-    if (content.outputTranscription?.text) {
-      this.assistantBuffer += content.outputTranscription.text;
-      this.callbacks.onAssistantTranscript(this.assistantBuffer.trim(), false);
-    }
-
-    if (content.modelTurn?.parts) {
-      for (const part of content.modelTurn.parts) {
-        if (part.inlineData?.data && part.inlineData.mimeType?.startsWith('audio/')) {
-          this.player.enqueueBase64Pcm(part.inlineData.data, part.inlineData.mimeType);
-        } else if (part.text && !content.outputTranscription?.text) {
-          this.assistantBuffer += part.text;
-          this.callbacks.onAssistantTranscript(this.assistantBuffer.trim(), false);
+      ws.onopen = () => {
+        opened = true;
+        ws.send(
+          JSON.stringify({ type: 'start', language, cropHint, resumeHandle: this.resumeHandle || undefined })
+        );
+        resolve();
+      };
+      ws.onmessage = (ev) => {
+        try {
+          this.handleServerMessage(JSON.parse(String(ev.data)) as ServerMessage);
+        } catch (err) {
+          console.error('[live] bad server message', err);
         }
-      }
-    }
+      };
+      ws.onerror = () => {
+        if (!opened) {
+          reject(
+            new Error(
+              language === 'bn'
+                ? 'সার্ভারের লাইভ সংযোগ পাওয়া যায়নি'
+                : 'Could not reach the live server'
+            )
+          );
+        }
+      };
+      ws.onclose = (ev) => {
+        if (this.ws !== ws) return;
+        this.ws = null;
+        if (this.stopped || ev.code === 1000) {
+          if (!this.stopped) void this.stop();
+          return;
+        }
+        if (opened) this.scheduleReconnect(ev.reason);
+      };
+    });
+  }
 
-    if (content.turnComplete) {
-      if (this.farmerBuffer.trim()) {
-        this.callbacks.onFarmerTranscript(this.farmerBuffer.trim(), true);
-        this.farmerBuffer = '';
-      }
-      if (this.assistantBuffer.trim()) {
-        this.callbacks.onAssistantTranscript(this.assistantBuffer.trim(), true);
-        this.assistantBuffer = '';
-      }
+  /** Weak rural networks: reopen the phone<->server socket and resume the Gemini session. */
+  private scheduleReconnect(reason?: string) {
+    if (this.stopped) return;
+    if (this.reconnects >= MAX_CLIENT_RECONNECTS) {
+      this.callbacks.onStatusChange('error', reason || 'Live connection lost');
+      void this.stop();
+      return;
     }
+    this.reconnects += 1;
+    this.callbacks.onStatusChange('connecting');
+    const delay = Math.min(8000, 500 * 2 ** (this.reconnects - 1));
+    window.setTimeout(() => {
+      if (this.stopped) return;
+      this.openSocket().catch(() => this.scheduleReconnect(reason));
+    }, delay);
+  }
+
+  private send(payload: object) {
+    if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+      this.ws.send(JSON.stringify(payload));
+    }
+  }
+
+  private flushAssistant() {
+    if (this.assistantBuffer.trim()) {
+      this.callbacks.onAssistantTranscript(this.assistantBuffer.trim(), true);
+      this.assistantBuffer = '';
+    }
+  }
+
+  private handleServerMessage(msg: ServerMessage) {
+    switch (msg.type) {
+      case 'status':
+        if (msg.status === 'live') {
+          this.reconnects = 0;
+          this.callbacks.onStatusChange('live');
+          if (!this.greeted) {
+            this.greeted = true;
+            this.sendGreeting();
+          }
+        } else if (msg.status === 'connecting' || msg.status === 'reconnecting') {
+          this.callbacks.onStatusChange('connecting');
+        }
+        return;
+      case 'session':
+        this.resumeHandle = msg.handle;
+        return;
+      case 'audio':
+        this.player.enqueueBase64Pcm(msg.data, msg.mimeType);
+        return;
+      case 'inputTranscript':
+        this.farmerBuffer += msg.text;
+        this.callbacks.onFarmerTranscript(this.farmerBuffer.trim(), false);
+        return;
+      case 'outputTranscript':
+        this.assistantBuffer += msg.text;
+        this.callbacks.onAssistantTranscript(this.assistantBuffer.trim(), false);
+        return;
+      case 'interrupted':
+        // Barge-in: the farmer started talking, stop playback immediately.
+        this.player.interrupt();
+        this.flushAssistant();
+        return;
+      case 'turnComplete':
+        if (this.farmerBuffer.trim()) {
+          this.callbacks.onFarmerTranscript(this.farmerBuffer.trim(), true);
+          this.farmerBuffer = '';
+        }
+        this.flushAssistant();
+        return;
+      case 'requestHiRes':
+        this.sendHiResFrame(msg.requestId);
+        return;
+      case 'tool':
+        this.callbacks.onToolActivity?.({ name: msg.name, phase: msg.phase, result: msg.result });
+        return;
+      case 'error':
+        this.callbacks.onStatusChange('error', msg.message || msg.code || 'Live session error');
+        return;
+    }
+  }
+
+  private sendGreeting() {
+    const language = this.startOpts?.language || 'bn';
+    this.send({
+      type: 'text',
+      text:
+        language === 'en'
+          ? 'I have turned on my camera to show you my plant. Please greet me briefly and let me know you are ready to listen and inspect.'
+          : 'আমি আমার ফসলের ভিডিও চালু করেছি। সংক্ষেপে শুভেচ্ছা জানিয়ে বলুন যে আপনি গাছটি দেখতে ও আমার কথা শুনতে প্রস্তুত।'
+    });
+  }
+
+  private captureJpeg(maxWidth: number, quality: number): string | null {
+    const video = this.videoElement;
+    if (!video || video.readyState < 2) return null;
+    const vw = video.videoWidth || 640;
+    const vh = video.videoHeight || 480;
+    const w = Math.min(maxWidth, vw);
+    const h = Math.max(1, Math.round((vh / vw) * w));
+    const canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(video, 0, 0, w, h);
+    return canvas.toDataURL('image/jpeg', quality).split(',')[1] || null;
+  }
+
+  /** Full-resolution still for the server-side disease classifier. */
+  private sendHiResFrame(requestId: string) {
+    const data = this.captureJpeg(HI_RES_MAX_WIDTH, 0.9);
+    if (data) this.send({ type: 'hires', requestId, data });
   }
 
   private async startAudioCapture(stream: MediaStream) {
@@ -226,18 +286,12 @@ export class GeminiLiveController {
       await ctx.audioWorklet.addModule('/audio-worklet-processor.js');
       const node = new AudioWorkletNode(ctx, 'pcm16-capture-processor');
       node.port.onmessage = (event: MessageEvent<{ pcmBuffer: ArrayBuffer; rms: number }>) => {
-        if (this.muted || !this.session) {
+        if (this.muted || !this.ws) {
           this.callbacks.onMicLevel(0);
           return;
         }
         this.callbacks.onMicLevel(Math.min(1, event.data.rms * 5));
-        const base64 = arrayBufferToBase64(event.data.pcmBuffer);
-        this.session.sendRealtimeInput({
-          audio: {
-            data: base64,
-            mimeType: 'audio/pcm;rate=16000'
-          }
-        });
+        this.send({ type: 'audio', data: arrayBufferToBase64(event.data.pcmBuffer), rate: 16000 });
       };
       source.connect(node);
       this.workletNode = node;
@@ -245,7 +299,7 @@ export class GeminiLiveController {
       // Fallback for older WebViews where AudioWorklet may not be supported
       const processor = ctx.createScriptProcessor(4096, 1, 1);
       processor.onaudioprocess = (ev) => {
-        if (this.muted || !this.session) {
+        if (this.muted || !this.ws) {
           this.callbacks.onMicLevel(0);
           return;
         }
@@ -258,13 +312,7 @@ export class GeminiLiveController {
           pcm16[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
         }
         this.callbacks.onMicLevel(Math.min(1, Math.sqrt(sumSq / channel.length) * 5));
-        const base64 = arrayBufferToBase64(pcm16.buffer);
-        this.session.sendRealtimeInput({
-          audio: {
-            data: base64,
-            mimeType: `audio/pcm;rate=${ctx.sampleRate}`
-          }
-        });
+        this.send({ type: 'audio', data: arrayBufferToBase64(pcm16.buffer), rate: ctx.sampleRate });
       };
       source.connect(processor);
       processor.connect(ctx.destination);
@@ -272,49 +320,26 @@ export class GeminiLiveController {
     }
   }
 
-  private startVideoFrameLoop(videoElement: HTMLVideoElement) {
-    const canvas = document.createElement('canvas');
-    const ctx = canvas.getContext('2d');
-
+  private startVideoFrameLoop(_videoElement: HTMLVideoElement) {
     const sendFrame = () => {
-      if (!this.session || !ctx || videoElement.readyState < 2) return;
-      const vw = videoElement.videoWidth || 640;
-      const vh = videoElement.videoHeight || 480;
-      const targetW = 640;
-      const targetH = Math.max(240, Math.round((vh / vw) * targetW));
-      canvas.width = targetW;
-      canvas.height = targetH;
-      ctx.drawImage(videoElement, 0, 0, targetW, targetH);
-      const dataUrl = canvas.toDataURL('image/jpeg', 0.65);
-      const base64 = dataUrl.split(',')[1];
-      if (base64) {
-        this.session.sendRealtimeInput({
-          video: {
-            data: base64,
-            mimeType: 'image/jpeg'
-          }
-        });
-      }
+      const data = this.captureJpeg(LOW_RES_WIDTH, 0.65);
+      if (data) this.send({ type: 'video', data });
     };
-
     this.videoTimer = window.setInterval(sendFrame, 1000);
   }
 
   setMuted(muted: boolean) {
     this.muted = muted;
-    if (muted && this.session) {
+    if (muted) {
       this.callbacks.onMicLevel(0);
-      this.session.sendRealtimeInput({ audioStreamEnd: true });
+      this.send({ type: 'audioStreamEnd' });
     }
   }
 
   sendTextTurn(text: string) {
     const trimmed = text.trim();
-    if (!trimmed || !this.session) return;
-    this.session.sendClientContent({
-      turns: [{ role: 'user', parts: [{ text: trimmed }] }],
-      turnComplete: true
-    });
+    if (!trimmed) return;
+    this.send({ type: 'text', text: trimmed });
   }
 
   private cleanupMedia() {
@@ -343,15 +368,19 @@ export class GeminiLiveController {
   }
 
   async stop() {
+    this.stopped = true;
     this.cleanupMedia();
-    if (this.session) {
+    const ws = this.ws;
+    this.ws = null;
+    if (ws) {
       try {
-        this.session.close();
+        if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ type: 'stop' }));
+        ws.close(1000);
       } catch {
         // ignore close errors
       }
-      this.session = null;
     }
+    this.resumeHandle = null;
     await this.player.close();
     this.callbacks.onStatusChange('idle');
   }

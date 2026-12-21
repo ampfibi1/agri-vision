@@ -3,7 +3,7 @@ services:
     name: agri-vision-server
     runtime: node
     plan: free
-    buildCommand: npm --prefix client ci && npm --prefix client run build && npm --prefix server ci
+    buildCommand: npm --prefix client ci && npm --prefix client run build && npm --prefix server ci && npm --prefix server run rag:ingest
     startCommand: npm --prefix server start
     healthCheckPath: /api/health
     envVars:
@@ -15,3 +15,7 @@ services:
         value: gemini-4-live
       - key: GEMINI_DIAGNOSE_MODEL
         value: gemini-3.8-flash
+      - key: GEMINI_EMBEDDING_MODEL
+        value: gemini-embedding-2
+      - key: VISION_MODEL_URL
+        sync: false

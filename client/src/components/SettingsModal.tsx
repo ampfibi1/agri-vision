@@ -21,8 +21,6 @@ export function SettingsModal({
   onReset
 }: SettingsModalProps) {
   const [apiBaseUrl, setApiBaseUrl] = useState(settings.apiBaseUrl);
-  const [directApiKey, setDirectApiKey] = useState(settings.directApiKey);
-  const [liveModel, setLiveModel] = useState(settings.liveModel);
   const t = COPY[language];
 
   if (!open) return null;
@@ -56,7 +54,7 @@ export function SettingsModal({
           className="mt-4 space-y-4"
           onSubmit={(e) => {
             e.preventDefault();
-            onSave({ apiBaseUrl, directApiKey, liveModel });
+            onSave({ apiBaseUrl });
             onClose();
           }}
         >
@@ -71,27 +69,6 @@ export function SettingsModal({
             />
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-[#3F5D4A]">{t.directKeyLabel}</label>
-            <input
-              type="password"
-              value={directApiKey}
-              onChange={(e) => setDirectApiKey(e.target.value)}
-              placeholder="AIza..."
-              className="mt-1.5 w-full rounded-xl border border-[#15803D]/18 bg-[#F4F8F5] px-3 py-2.5 text-base text-[#0F2417] outline-none focus:border-[#15803D] sm:text-sm"
-            />
-          </div>
-
-          <div>
-            <label className="block text-xs font-medium text-[#3F5D4A]">{t.liveModelLabel}</label>
-            <input
-              type="text"
-              value={liveModel}
-              onChange={(e) => setLiveModel(e.target.value)}
-              placeholder="gemini-4-live"
-              className="mt-1.5 w-full rounded-xl border border-[#15803D]/18 bg-[#F4F8F5] px-3 py-2.5 text-base text-[#0F2417] outline-none focus:border-[#15803D] sm:text-sm"
-            />
-          </div>
 
           <div className="flex items-center justify-between gap-3 pt-2">
             <button

@@ -9,6 +9,9 @@ import {
   DIAGNOSIS_JSON_SCHEMA,
   buildSnapshotPrompt
 } from './prompts.js';
+import { loadKnowledgeBase } from './rag/knowledgeBase.js';
+import { createEmbedder } from './rag/embeddings.js';
+import { classifyWithEndpoint, classifyWithGemini, diagnoseCropDisease } from './vision_tools/diagnoseCropDisease.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const DEFAULT_CLIENT_DIST = path.resolve(__dirname, '../../client/dist');
@@ -34,12 +37,32 @@ function isModelNotFoundError(err) {
   return msg.includes('not found') || msg.includes('is not supported') || err?.status === 404;
 }
 
+/** Build the shared AI services (RAG knowledge base + vision classifier). */
+export function createServices({ config, createAiClient = defaultCreateAiClient, knowledgeBase } = {}) {
+  const kb =
+    knowledgeBase ||
+    loadKnowledgeBase(config.ragIndexPath, {
+      embedQuery: config.geminiApiKey
+        ? (text) => createEmbedder(createAiClient(config.geminiApiKey), config.embeddingModel).embedQuery(text)
+        : null
+    });
+
+  const classify = (args) =>
+    config.visionModelUrl
+      ? classifyWithEndpoint({ url: config.visionModelUrl, apiKey: config.visionModelApiKey, ...args })
+      : classifyWithGemini({ ai: createAiClient(config.geminiApiKey), model: config.visionModel, ...args });
+
+  return { knowledgeBase: kb, classify };
+}
+
 export function createApp({
   config,
   createAiClient = defaultCreateAiClient,
-  clientDistPath = DEFAULT_CLIENT_DIST
+  clientDistPath = DEFAULT_CLIENT_DIST,
+  services = createServices({ config, createAiClient })
 }) {
   const app = express();
+  app.locals.services = services;
 
   app.use(
     cors({
@@ -56,6 +79,9 @@ export function createApp({
       geminiConfigured: Boolean(config.geminiApiKey),
       liveModel: config.liveModel,
       diagnoseModel: config.diagnoseModel,
+      liveProxy: '/api/live',
+      knowledgeBaseChunks: services.knowledgeBase.size,
+      visionBackend: config.visionModelUrl ? 'endpoint' : 'gemini',
       timestamp: new Date().toISOString()
     });
   });
@@ -76,6 +102,9 @@ export function createApp({
           ? req.body.model.trim()
           : config.liveModel;
 
+      // Legacy path for APKs <= v1.0.4 that connect to Gemini directly. New
+      // clients use the /api/live WebSocket proxy so tools run on the server.
+      // Ephemeral tokens live on v1beta for current SDKs/models.
       const ai = createAiClient(config.geminiApiKey, 'v1alpha');
       const expireTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
       const newSessionExpireTime = new Date(Date.now() + 2 * 60 * 1000).toISOString();
@@ -111,7 +140,7 @@ export function createApp({
                   speechConfig: {
                     voiceConfig: {
                       prebuiltVoiceConfig: {
-                        voiceName: 'Aoede'
+                        voiceName: config.liveVoice || 'Charon'
                       }
                     }
                   }
@@ -296,6 +325,42 @@ export function createApp({
       error: lastError?.message || 'Failed to answer farmer question.',
       code: 'ASK_ERROR'
     });
+  });
+
+  // Section 5: direct access to the verified knowledge base (same gate as the live tool).
+  app.post('/api/knowledge/query', async (req, res) => {
+    const crop = typeof req.body?.crop === 'string' ? req.body.crop.slice(0, 60) : '';
+    const topic = typeof req.body?.topic === 'string' ? req.body.topic.slice(0, 300) : '';
+    if (!topic.trim()) {
+      return res.status(400).json({ error: 'topic is required.', code: 'INVALID_INPUT' });
+    }
+    try {
+      return res.json(await services.knowledgeBase.query({ crop, topic }));
+    } catch (err) {
+      console.error('[knowledge] error:', err);
+      return res.status(500).json({ error: 'Knowledge base query failed.', code: 'RAG_ERROR' });
+    }
+  });
+
+  // Section 6: run the vision tool on an uploaded still (same confidence gate as the live tool).
+  app.post('/api/vision/diagnose', async (req, res) => {
+    if (!config.geminiApiKey && !config.visionModelUrl) {
+      return res.status(503).json({ error: 'No vision model is configured on the server.', code: 'MISSING_API_KEY' });
+    }
+    const imageData = stripDataUrlPrefix(typeof req.body?.imageBase64 === 'string' ? req.body.imageBase64 : '');
+    if (!imageData) {
+      return res.status(400).json({ error: 'imageBase64 is required.', code: 'INVALID_INPUT' });
+    }
+    const result = await diagnoseCropDisease(
+      { crop_type: req.body?.cropType, symptom_notes: req.body?.symptomNotes },
+      {
+        getImage: async () => ({ data: imageData, mimeType: 'image/jpeg' }),
+        classify: services.classify,
+        knowledgeBase: services.knowledgeBase,
+        threshold: config.visionConfidenceThreshold ?? 0.75
+      }
+    );
+    return res.json(result);
   });
 
   if (clientDistPath && fs.existsSync(clientDistPath)) {
