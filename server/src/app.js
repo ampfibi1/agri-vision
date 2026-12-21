@@ -71,7 +71,7 @@ export function createApp({
     try {
       const language = req.body?.language === 'en' ? 'en' : 'bn';
       const cropHint = typeof req.body?.cropHint === 'string' ? req.body.cropHint.slice(0, 80).trim() : '';
-      const model =
+      const requestedModel =
         typeof req.body?.model === 'string' && req.body.model.trim()
           ? req.body.model.trim()
           : config.liveModel;
@@ -89,36 +89,53 @@ export function createApp({
         .filter(Boolean)
         .join(' ');
 
-      const tokenResponse = await ai.authTokens.create({
-        config: {
-          uses: 1,
-          expireTime,
-          newSessionExpireTime,
-          liveConnectConstraints: {
-            model: `models/${model}`,
+      const candidateLiveModels = [
+        ...new Set([requestedModel, 'gemini-3.8-live', 'gemini-2.5-flash-native-audio-preview-12-2025'])
+      ];
+
+      let lastLiveError = null;
+      for (const model of candidateLiveModels) {
+        try {
+          const tokenResponse = await ai.authTokens.create({
             config: {
-              responseModalities: [Modality.AUDIO],
-              systemInstruction: `${AGRI_VISION_SYSTEM_INSTRUCTION}\n\n${extraContext}`,
-              inputAudioTranscription: {},
-              outputAudioTranscription: {},
-              speechConfig: {
-                voiceConfig: {
-                  prebuiltVoiceConfig: {
-                    voiceName: 'Aoede'
+              uses: 1,
+              expireTime,
+              newSessionExpireTime,
+              liveConnectConstraints: {
+                model: `models/${model}`,
+                config: {
+                  responseModalities: [Modality.AUDIO],
+                  systemInstruction: `${AGRI_VISION_SYSTEM_INSTRUCTION}\n\n${extraContext}`,
+                  inputAudioTranscription: {},
+                  outputAudioTranscription: {},
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: {
+                        voiceName: 'Aoede'
+                      }
+                    }
                   }
                 }
               }
             }
-          }
-        }
-      });
+          });
 
-      return res.json({
-        token: tokenResponse.name,
-        model,
-        apiVersion: 'v1alpha',
-        expiresAt: expireTime
-      });
+          return res.json({
+            token: tokenResponse.name,
+            model,
+            apiVersion: 'v1alpha',
+            expiresAt: expireTime
+          });
+        } catch (err) {
+          lastLiveError = err;
+          if (isModelNotFoundError(err)) {
+            continue;
+          }
+          break;
+        }
+      }
+
+      throw lastLiveError || new Error('Failed to mint ephemeral Gemini Live token.');
     } catch (err) {
       console.error('[live-token] error:', err);
       return res.status(502).json({
@@ -157,7 +174,9 @@ export function createApp({
     }
 
     const ai = createAiClient(config.geminiApiKey);
-    const candidateModels = [...new Set([config.diagnoseModel, 'gemini-3.6-flash', 'gemini-2.5-flash'])];
+    const candidateModels = [
+      ...new Set([config.diagnoseModel, 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'])
+    ];
 
     let lastError = null;
     for (const model of candidateModels) {
@@ -231,7 +250,9 @@ export function createApp({
     }
 
     const ai = createAiClient(config.geminiApiKey);
-    const candidateModels = [...new Set([config.diagnoseModel, 'gemini-3.6-flash', 'gemini-2.5-flash'])];
+    const candidateModels = [
+      ...new Set([config.diagnoseModel, 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'])
+    ];
 
     const parts = [];
     if (imageBase64) {

@@ -17,6 +17,22 @@ const DIAGNOSIS_SCHEMA = {
     symptomsBn: { type: Type.ARRAY, items: { type: Type.STRING } },
     immediateStepsBn: { type: Type.ARRAY, items: { type: Type.STRING } },
     organicRemediesBn: { type: Type.ARRAY, items: { type: Type.STRING } },
+    medicines: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          nameBn: { type: Type.STRING },
+          nameEn: { type: Type.STRING },
+          typeBn: { type: Type.STRING },
+          useCaseBn: { type: Type.STRING },
+          useCaseEn: { type: Type.STRING },
+          dosageBn: { type: Type.STRING },
+          availabilityBn: { type: Type.STRING }
+        },
+        required: ['nameBn', 'nameEn', 'typeBn', 'useCaseBn', 'useCaseEn', 'dosageBn', 'availabilityBn']
+      }
+    },
     preventionBn: { type: Type.ARRAY, items: { type: Type.STRING } },
     needOfficerVisit: { type: Type.BOOLEAN },
     followUpQuestionBn: { type: Type.STRING }
@@ -33,6 +49,7 @@ const DIAGNOSIS_SCHEMA = {
     'symptomsBn',
     'immediateStepsBn',
     'organicRemediesBn',
+    'medicines',
     'preventionBn',
     'needOfficerVisit',
     'followUpQuestionBn'
@@ -55,7 +72,7 @@ export async function diagnosePlantSnapshot(opts: {
   if (settings.directApiKey) {
     const ai = new GoogleGenAI({ apiKey: settings.directApiKey });
     const base64 = stripDataPrefix(imageDataUrl);
-    for (const model of ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-2.5-flash']) {
+    for (const model of ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-2.0-flash']) {
       try {
         const res = await ai.models.generateContent({
           model,
@@ -127,7 +144,7 @@ export async function askAgriQuestion(opts: {
     parts.push({
       text: `${question}\nRespond concisely in ${language === 'en' ? 'English' : 'natural Bangladeshi Bangla'}.`
     });
-    for (const model of ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-2.5-flash']) {
+    for (const model of ['gemini-3.8-flash', 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-2.0-flash']) {
       try {
         const res = await ai.models.generateContent({
           model,

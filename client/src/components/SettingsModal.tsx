@@ -29,24 +29,24 @@ export function SettingsModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center bg-[#1A2218]/45 p-4 sm:items-center"
+      className="fixed inset-0 z-50 flex items-end justify-center bg-[#0F2417]/50 p-3 sm:items-center sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="exhibition-settings-title"
     >
-      <div className="w-full max-w-md rounded-2xl border border-[#1A2218]/12 bg-white p-5 shadow-lg">
+      <div className="w-full max-w-md rounded-2xl border border-[#15803D]/15 bg-white p-4 pb-[max(1rem,env(safe-area-inset-bottom))] shadow-xl sm:p-5">
         <div className="flex items-start justify-between gap-4">
-          <div>
-            <h2 id="exhibition-settings-title" className="text-base font-semibold text-[#1A2218]">
+          <div className="min-w-0">
+            <h2 id="exhibition-settings-title" className="text-base font-semibold text-[#0F2417]">
               {t.settingsTitle}
             </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#4F5B4B]">{t.settingsDesc}</p>
+            <p className="mt-1 text-xs leading-[1.55] text-[#3F5D4A]">{t.settingsDesc}</p>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Close"
-            className="rounded-lg p-1.5 text-[#4F5B4B] transition-colors hover:bg-[#F7F6F2] hover:text-[#1A2218]"
+            className="shrink-0 rounded-lg p-2 text-[#3F5D4A] transition-colors hover:bg-[#F4F8F5] hover:text-[#0F2417]"
           >
             <X className="h-4 w-4" strokeWidth={1.75} />
           </button>
@@ -61,35 +61,35 @@ export function SettingsModal({
           }}
         >
           <div>
-            <label className="block text-xs font-medium text-[#4F5B4B]">{t.apiUrlLabel}</label>
+            <label className="block text-xs font-medium text-[#3F5D4A]">{t.apiUrlLabel}</label>
             <input
               type="url"
               value={apiBaseUrl}
               onChange={(e) => setApiBaseUrl(e.target.value)}
               placeholder="http://192.168.0.100:3001"
-              className="mt-1.5 w-full rounded-lg border border-[#1A2218]/15 bg-[#F7F6F2] px-3 py-2 text-sm text-[#1A2218] outline-none focus:border-[#1F6B3B]"
+              className="mt-1.5 w-full rounded-xl border border-[#15803D]/18 bg-[#F4F8F5] px-3 py-2.5 text-base text-[#0F2417] outline-none focus:border-[#15803D] sm:text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#4F5B4B]">{t.directKeyLabel}</label>
+            <label className="block text-xs font-medium text-[#3F5D4A]">{t.directKeyLabel}</label>
             <input
               type="password"
               value={directApiKey}
               onChange={(e) => setDirectApiKey(e.target.value)}
               placeholder="AIza..."
-              className="mt-1.5 w-full rounded-lg border border-[#1A2218]/15 bg-[#F7F6F2] px-3 py-2 text-sm text-[#1A2218] outline-none focus:border-[#1F6B3B]"
+              className="mt-1.5 w-full rounded-xl border border-[#15803D]/18 bg-[#F4F8F5] px-3 py-2.5 text-base text-[#0F2417] outline-none focus:border-[#15803D] sm:text-sm"
             />
           </div>
 
           <div>
-            <label className="block text-xs font-medium text-[#4F5B4B]">{t.liveModelLabel}</label>
+            <label className="block text-xs font-medium text-[#3F5D4A]">{t.liveModelLabel}</label>
             <input
               type="text"
               value={liveModel}
               onChange={(e) => setLiveModel(e.target.value)}
               placeholder="gemini-4-live"
-              className="mt-1.5 w-full rounded-lg border border-[#1A2218]/15 bg-[#F7F6F2] px-3 py-2 text-sm text-[#1A2218] outline-none focus:border-[#1F6B3B]"
+              className="mt-1.5 w-full rounded-xl border border-[#15803D]/18 bg-[#F4F8F5] px-3 py-2.5 text-base text-[#0F2417] outline-none focus:border-[#15803D] sm:text-sm"
             />
           </div>
 
@@ -100,14 +100,14 @@ export function SettingsModal({
                 onReset();
                 onClose();
               }}
-              className="rounded-lg border border-[#1A2218]/12 px-3 py-2 text-xs font-medium text-[#4F5B4B] transition-colors hover:bg-[#F7F6F2]"
+              className="rounded-xl border border-[#15803D]/18 px-3.5 py-2.5 text-xs font-medium text-[#3F5D4A] transition-colors hover:bg-[#F4F8F5]"
             >
               {t.resetSettings}
             </button>
 
             <button
               type="submit"
-              className="rounded-lg bg-[#1F6B3B] px-4 py-2 text-xs font-medium text-white transition-colors hover:bg-[#195830]"
+              className="rounded-xl bg-[#15803D] px-4 py-2.5 text-xs font-medium text-white transition-colors hover:bg-[#166534]"
             >
               {t.saveSettings}
             </button>

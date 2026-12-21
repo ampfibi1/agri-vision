@@ -8,7 +8,9 @@ Farmers open the app, point their phone camera at a rice, tomato, potato, brinja
 
 ## Download Mobile App (Android APK)
 
-[![Download Agri-Vision APK](https://img.shields.io/badge/Download_Android_App-agri--vision.apk-1F6B3B?style=for-the-badge&logo=android&logoColor=white)](https://github.com/ampfibi1/agri-vision/releases/latest/download/agri-vision.apk)
+[![Download Agri-Vision APK](https://img.shields.io/badge/Download_Android_App-agri--vision.apk-15803D?style=for-the-badge&logo=android&logoColor=white)](https://github.com/ampfibi1/agri-vision/releases/latest/download/agri-vision.apk)
+
+**Direct Mobile Download:** [Download `agri-vision.apk` (Latest Android Release)](https://github.com/ampfibi1/agri-vision/releases/latest/download/agri-vision.apk)
 
 ### Install on Your Phone in 3 Steps
 1. Tap the **Download Android App (`agri-vision.apk`)** button above (from [GitHub Releases](https://github.com/ampfibi1/agri-vision/releases/latest)).

@@ -1,4 +1,4 @@
-import type { Language, Severity } from '../types';
+import type { CropMedicine, Language, Severity } from '../types';
 
 export interface CropPreset {
   id: string;
@@ -49,6 +49,14 @@ export const COPY = {
     symptomsTitle: 'লক্ষণসমূহ',
     immediateTitle: 'আজই করণীয়',
     organicTitle: 'জৈব ও স্থানীয় সমাধান',
+    medicinesTitle: 'প্রস্তাবিত ওষুধ (বাংলাদেশে সহজলভ্য)',
+    medicinesHint: 'ওষুধের নামে ক্লিক করে ব্যবহারের কারণ ও নিয়ম দেখুন',
+    medicineUseCaseLabel: 'কেন ব্যবহার করা হয়',
+    medicineDosageLabel: 'প্রয়োগের নিয়ম',
+    medicineAvailabilityLabel: 'কোথায় পাওয়া যায়',
+    commonMedicinesTitle: 'বাংলাদেশের প্রচলিত ফসলের ওষুধ (ক্লিক করে বিস্তারিত দেখুন)',
+    openCameraScan: 'ক্যামেরা চালু করে ছবি তুলুন',
+    liveFallbackNote: 'সরাসরি ভয়েস সংযোগ হয়নি। ক্যামেরা চালু আছে — নিচের বোতামে চাপ দিয়ে ছবি তুলে ডাক্তার দেখান',
     preventionTitle: 'ভবিষ্যতে প্রতিরোধ',
     followUpTitle: 'আরও নিশ্চিত হতে',
     callHelpline: 'কৃষি কল সেন্টার ১৬১২৩',
@@ -102,6 +110,14 @@ export const COPY = {
     symptomsTitle: 'Observed symptoms',
     immediateTitle: 'Immediate steps today',
     organicTitle: 'Organic & local remedies',
+    medicinesTitle: 'Recommended medicines (Available in Bangladesh)',
+    medicinesHint: 'Tap any medicine name to see why it is used and how to apply it',
+    medicineUseCaseLabel: 'Why it is used',
+    medicineDosageLabel: 'How to apply',
+    medicineAvailabilityLabel: 'Where available',
+    commonMedicinesTitle: 'Common Bangladesh Crop Medicines (Tap to view use case)',
+    openCameraScan: 'Open camera to scan',
+    liveFallbackNote: 'Live voice could not connect. Camera stays ready — tap below to capture and diagnose',
     preventionTitle: 'Prevention tips',
     followUpTitle: 'To confirm further',
     callHelpline: 'Krishi Call Center 16123',
@@ -163,3 +179,60 @@ export function getSeverityMeta(severity: Severity, lang: Language) {
     badgeClass: entry.badgeClass
   };
 }
+
+export const BANGLADESH_COMMON_MEDICINES: CropMedicine[] = [
+  {
+    nameBn: 'নিম তেল (Neem Oil)',
+    nameEn: 'Neem Oil (Bio-pesticide)',
+    typeBn: 'জৈব বালাইনাশক',
+    useCaseBn: 'জাব পোকা, সাদা মাছি, থ্রিপস এবং পাতার মাকড় দমনে ব্যবহৃত হয়। এটি পোকার খাওয়া ও বংশবিস্তার বন্ধ করে এবং ফসলের কোনো ক্ষতি করে না।',
+    useCaseEn: 'Controls aphids, whiteflies, thrips, and mites by disrupting feeding and reproduction without harming beneficial insects.',
+    dosageBn: 'প্রতি লিটার পানিতে ৩–৫ মি.লি. নিম তেল ও ২ গ্রাম ডিটারজেন্ট মিশিয়ে বিকেলে স্প্রে করুন।',
+    availabilityBn: 'বাংলাদেশের সব স্থানীয় কৃষি উপকরণ ও নার্সারি দোকানে সহজলভ্য'
+  },
+  {
+    nameBn: 'ম্যানকোজেব / রিডোমিল গোল্ড',
+    nameEn: 'Mancozeb / Ridomil Gold',
+    typeBn: 'ছত্রাকনাশক',
+    useCaseBn: 'আলু ও টমেটোর নাবি ধ্বসা (Late Blight), আগাম ধ্বসা এবং পাতার দাগ রোগ প্রতিরোধ ও দমনে ব্যবহৃত হয়।',
+    useCaseEn: 'Prevents and controls late blight, early blight, and fungal leaf spot on potato, tomato, and vegetables.',
+    dosageBn: 'প্রতি লিটার পানিতে ২ গ্রাম মিশিয়ে স্প্রে করুন। প্রয়োগের আগে উপজেলা কৃষি অফিস থেকে মাত্রা নিশ্চিত করুন।',
+    availabilityBn: 'স্থানীয় কীটনাশকের দোকান ও বিএডিসি অনুমোদিত ডিলার'
+  },
+  {
+    nameBn: 'কার্বেন্ডাজিম / অটোস্টিন',
+    nameEn: 'Carbendazim / Autostin',
+    typeBn: 'ছত্রাকনাশক',
+    useCaseBn: 'ধানের ব্লাস্ট, খোলপোড়া, অ্যানথ্রাকনোজ এবং সবজির গোড়া পচা ছত্রাকজনিত রোগ দমনে ব্যবহৃত হয়।',
+    useCaseEn: 'Systemic fungicide used against rice blast, sheath blight, anthracnose, and root/stem rot.',
+    dosageBn: 'প্রতি লিটার পানিতে ১–২ গ্রাম মিশিয়ে আক্রান্ত অংশে স্প্রে করুন। মাস্ক ও গ্লাভস ব্যবহার করুন।',
+    availabilityBn: 'বাংলাদেশের প্রায় সব বাজারের কৃষি ও কীটনাশকের দোকান'
+  },
+  {
+    nameBn: 'ট্রাইকোডার্মা (Trichoderma)',
+    nameEn: 'Trichoderma Bio-Fungicide',
+    typeBn: 'জৈব ছত্রাকনাশক',
+    useCaseBn: 'মাটিবাহিত ছত্রাক, ঢলে পড়া রোগ (Wilt) এবং শিকড় পচা রোধে মাটিতে ও বীজ শোধনে ব্যবহৃত হয়।',
+    useCaseEn: 'Beneficial bio-fungus that suppresses soil-borne pathogens causing wilting and root rot.',
+    dosageBn: 'জৈব সারের সাথে মিশিয়ে মাটিতে প্রয়োগ করুন বা বীজ শোধনে ব্যবহার করুন।',
+    availabilityBn: 'উপজেলা কৃষি অফিস, বিএআরআই (BARI) কেন্দ্র ও জৈব কৃষি দোকান'
+  },
+  {
+    nameBn: 'ইমিডাক্লোপ্রিড / অ্যাডমায়ার',
+    nameEn: 'Imidacloprid / Admire',
+    typeBn: 'কীটনাশক',
+    useCaseBn: 'শোষক পোকা যেমন জাব পোকা, সাদা মাছি, জেসিড ও ধানের বাদামি গাছফড়িং দমনে ব্যবহৃত হয় (যা ভাইরাস ছড়ায়)।',
+    useCaseEn: 'Controls sucking pests (aphids, whiteflies, jassids, brown planthopper) that transmit viral leaf curl.',
+    dosageBn: 'প্রতি লিটার পানিতে ০.৫ মি.লি. মিশিয়ে বিকেলে স্প্রে করুন; ফুল ফোটার সময় মৌমাছি রক্ষায় সতর্ক থাকুন।',
+    availabilityBn: 'স্থানীয় অনুমোদিত কীটনাশকের দোকান'
+  },
+  {
+    nameBn: 'থায়োভিট / গন্ধক (Sulfur)',
+    nameEn: 'Wettable Sulfur (Thiovit)',
+    typeBn: 'ছত্রাকনাশক ও মাকড়নাশক',
+    useCaseBn: 'পাতার সাদা পাউডারি মিলডিউ ছত্রাক এবং লাল মাকড় (Red Mite) দমনে ব্যবহৃত হয়।',
+    useCaseEn: 'Controls powdery mildew fungal coating and red spider mites on chili, brinjal, mango, and gourds.',
+    dosageBn: 'প্রতি লিটার পানিতে ২ গ্রাম মিশিয়ে ঠান্ডা আবহাওয়ায় (বিকেলে) স্প্রে করুন।',
+    availabilityBn: 'বাংলাদেশের সব কৃষি দোকানে সহজলভ্য'
+  }
+];

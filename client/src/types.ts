@@ -4,6 +4,16 @@ export type Severity = 'healthy' | 'mild' | 'moderate' | 'severe' | 'unclear';
 
 export type LiveStatus = 'idle' | 'connecting' | 'live' | 'error';
 
+export interface CropMedicine {
+  nameBn: string;
+  nameEn: string;
+  typeBn: string;
+  useCaseBn: string;
+  useCaseEn: string;
+  dosageBn: string;
+  availabilityBn: string;
+}
+
 export interface CropDiagnosis {
   cropNameBn: string;
   cropNameEn: string;
@@ -16,6 +26,7 @@ export interface CropDiagnosis {
   symptomsBn: string[];
   immediateStepsBn: string[];
   organicRemediesBn: string[];
+  medicines?: CropMedicine[];
   preventionBn: string[];
   needOfficerVisit: boolean;
   followUpQuestionBn: string;
