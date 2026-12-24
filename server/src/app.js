@@ -11,6 +11,7 @@ import {
 } from './prompts.js';
 import { allowedOrigins } from './config.js';
 import { parseDiagnosis } from './diagnosis.js';
+import { createGenerator } from './generate.js';
 import { loadKnowledgeBase } from './rag/knowledgeBase.js';
 import { createEmbedder } from './rag/embeddings.js';
 import { classifyWithEndpoint, classifyWithGemini, diagnoseCropDisease } from './vision_tools/diagnoseCropDisease.js';
@@ -39,46 +40,10 @@ function isModelNotFoundError(err) {
   return msg.includes('not found') || msg.includes('is not supported') || err?.status === 404;
 }
 
-/** Overloaded, rate limited or briefly broken: another model may still answer. */
-function isTransientError(err) {
-  return [429, 500, 502, 503, 504].includes(Number(err?.status));
-}
-
-/** Tried in order after the configured model. */
-const FALLBACK_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
-const GENERATE_TIMEOUT_MS = 45000;
 const IMAGE_MIME_RE = /^image\/(jpeg|png|webp|heic|heif)$/;
 
 function imageMimeType(value) {
   return typeof value === 'string' && IMAGE_MIME_RE.test(value) ? value : 'image/jpeg';
-}
-
-/**
- * Ask the configured model, moving on to a fallback when a model is missing,
- * busy, or returns something `parse` rejects.
- */
-async function generateWithFallback({ ai, model: preferred, contents, config, parse }) {
-  let lastError = null;
-  for (const model of new Set([preferred, ...FALLBACK_MODELS])) {
-    let response;
-    try {
-      response = await ai.models.generateContent({
-        model,
-        contents,
-        config: { ...config, httpOptions: { timeout: GENERATE_TIMEOUT_MS } }
-      });
-    } catch (err) {
-      lastError = err;
-      if (isModelNotFoundError(err) || isTransientError(err)) continue;
-      break;
-    }
-    try {
-      return { value: parse(response.text || ''), modelUsed: model };
-    } catch (err) {
-      lastError = err;
-    }
-  }
-  throw lastError;
 }
 
 /** Log the upstream details, but send the phone only a short message and a code. */
@@ -100,12 +65,20 @@ export function createServices({ config, createAiClient = defaultCreateAiClient,
         : null
     });
 
+  // Shared, so the leaf check and the REST routes both skip a failing model.
+  const generate = createGenerator();
+
   const classify = (args) =>
     config.visionModelUrl
       ? classifyWithEndpoint({ url: config.visionModelUrl, apiKey: config.visionModelApiKey, ...args })
-      : classifyWithGemini({ ai: createAiClient(config.geminiApiKey), model: config.visionModel, ...args });
+      : classifyWithGemini({
+          ai: createAiClient(config.geminiApiKey),
+          model: config.visionModel,
+          generate,
+          ...args
+        });
 
-  return { knowledgeBase: kb, classify };
+  return { knowledgeBase: kb, classify, generate };
 }
 
 export function createApp({
@@ -116,6 +89,7 @@ export function createApp({
 }) {
   const app = express();
   app.locals.services = services;
+  const generate = services.generate || createGenerator();
 
   app.use(
     cors({
@@ -253,7 +227,7 @@ export function createApp({
     }
 
     try {
-      const { value: diagnosis, modelUsed } = await generateWithFallback({
+      const { value: diagnosis, modelUsed } = await generate({
         ai: createAiClient(config.geminiApiKey),
         model: config.diagnoseModel,
         contents: [
@@ -309,7 +283,7 @@ export function createApp({
     });
 
     try {
-      const { value: answer, modelUsed } = await generateWithFallback({
+      const { value: answer, modelUsed } = await generate({
         ai: createAiClient(config.geminiApiKey),
         model: config.diagnoseModel,
         contents: [{ role: 'user', parts }],

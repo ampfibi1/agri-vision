@@ -6,11 +6,12 @@ import WebSocket from 'ws';
 import { createApp } from '../src/app.js';
 import { allowedOrigins, getConfig } from '../src/config.js';
 import { parseDiagnosis } from '../src/diagnosis.js';
+import { createGenerator } from '../src/generate.js';
 import { attachLiveProxy } from '../src/live_api/liveProxy.js';
 import { parseDocument } from '../src/rag/chunker.js';
 import { createEmbedder } from '../src/rag/embeddings.js';
 import { KnowledgeBase, normalizeCrop } from '../src/rag/knowledgeBase.js';
-import { diagnoseCropDisease } from '../src/vision_tools/diagnoseCropDisease.js';
+import { classifyWithGemini, diagnoseCropDisease } from '../src/vision_tools/diagnoseCropDisease.js';
 import { LeafExamination, isHealthyFinding, normalizeFinding } from '../src/vision_tools/examination.js';
 
 const until = async (check, ms = 3000) => {
@@ -234,6 +235,61 @@ describe('REST error handling', () => {
       assert.equal(missing.status, 404);
       assert.equal((await missing.json()).code, 'NOT_FOUND');
     });
+  });
+});
+
+describe('model fallback', () => {
+  const fakeAi = (used, fail) => ({
+    models: {
+      generateContent: async ({ model, config }) => {
+        used.push(model);
+        const err = fail(model, config);
+        if (err) throw err;
+        return { text: '{"disease_name":"blast","confidence":0.9}' };
+      }
+    }
+  });
+  const ask = (generate, ai) => generate({ ai, model: 'main', contents: [], parse: JSON.parse });
+
+  it('moves on when a model times out, then skips it until the cooldown ends', async () => {
+    let time = 0;
+    const used = [];
+    const generate = createGenerator({ cooldownMs: 1000, now: () => time });
+    const ai = fakeAi(used, (m) => m === 'main' && new DOMException('timed out', 'TimeoutError'));
+    assert.equal((await ask(generate, ai)).modelUsed, 'gemini-3.6-flash');
+    await ask(generate, ai);
+    assert.deepEqual(used, ['main', 'gemini-3.6-flash', 'gemini-3.6-flash']);
+    time = 1001;
+    await ask(generate, ai);
+    assert.equal(used[3], 'main', 'tried again after the cooldown');
+  });
+
+  it('still tries every model when all of them are cooling down', async () => {
+    const used = [];
+    const generate = createGenerator();
+    let down = true;
+    const ai = fakeAi(used, () => down && Object.assign(new Error('busy'), { status: 503 }));
+    await assert.rejects(ask(generate, ai), /busy/);
+    down = false;
+    assert.equal((await ask(generate, ai)).modelUsed, 'main');
+  });
+
+  it('does not retry a bad request or key on other models', async () => {
+    const used = [];
+    const ai = fakeAi(used, () => Object.assign(new Error('bad key'), { status: 403 }));
+    await assert.rejects(ask(createGenerator(), ai), /bad key/);
+    assert.deepEqual(used, ['main']);
+  });
+
+  it('the leaf check falls back too, with a time limit on each model', async () => {
+    const used = [];
+    const ai = fakeAi(used, (m, config) => {
+      assert.ok(config.httpOptions.timeout <= 12000);
+      return m === 'main' && Object.assign(new Error('busy'), { status: 503 });
+    });
+    const r = await classifyWithGemini({ ai, model: 'main', imageBase64: 'x' });
+    assert.equal(r.disease_name, 'blast');
+    assert.equal(r.backend, 'gemini:gemini-3.6-flash');
   });
 });
 
