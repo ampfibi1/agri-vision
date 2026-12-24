@@ -21,6 +21,14 @@ export const EXAM_DEFAULTS = {
   threshold: 0.75
 };
 
+/** True for "healthy", "Healthy leaf", "rice healthy", "no disease" and similar. */
+export function isHealthyFinding(name = '', crop = '') {
+  const text = String(name).toLowerCase();
+  if (/\b(unhealthy|not healthy)\b/.test(text)) return false;
+  const key = normalizeFinding(name, crop);
+  return /^healthy( (plant|crop|leaves))?$/.test(key) || /^no (visible )?(disease|problem|issue)s?\b/.test(text.trim());
+}
+
 const SEVERITY_RANK = { healthy: 0, unclear: 0, mild: 1, moderate: 2, severe: 3 };
 const GOOD_QUALITY = new Set(['good', undefined, null, '']);
 
@@ -30,7 +38,8 @@ export function normalizeFinding(name = '', crop = '') {
   return String(name)
     .toLowerCase()
     .replace(/\(.*?\)/g, ' ')
-    .split(/[^\p{L}\p{N}]+/u)
+    .normalize('NFC')
+    .split(/[^\p{L}\p{N}\p{M}]+/u) // \p{M} keeps Bangla vowel signs attached to their letters
     .filter((w) => w && !cropWords.has(w) && !['disease', 'of', 'the', 'leaf', 'infection', 'রোগ'].includes(w))
     .join(' ')
     .trim();
@@ -83,7 +92,9 @@ export class LeafExamination {
     if (imageKey) this.seenImages.add(imageKey);
     this.leaves.push({
       finding,
-      key: normalizeFinding(finding, this.cropType) || finding.toLowerCase(),
+      key: isHealthyFinding(finding, this.cropType)
+        ? 'healthy'
+        : normalizeFinding(finding, this.cropType) || finding.toLowerCase(),
       confidence,
       severity: raw?.severity || 'unclear'
     });
@@ -125,7 +136,6 @@ export class LeafExamination {
       groups.set(l.key, g);
     }
     return [...groups.values()]
-      
       .map((g) => ({ key: g.key, finding: g.finding, count: g.count, mean_confidence: Number((g.sum / g.count).toFixed(2)) }))
       .sort((a, b) => b.count - a.count || b.mean_confidence - a.mean_confidence);
   }
@@ -146,9 +156,9 @@ export class LeafExamination {
       result: {
         status: 'ok',
         confirmed: true,
-        disease_name: top.finding,
+        disease_name: top.key === 'healthy' ? 'healthy' : top.finding,
         confidence: top.mean_confidence,
-        severity: worst,
+        severity: top.key === 'healthy' ? 'healthy' : worst,
         leaves_checked: this.leaves.length,
         leaves_agreeing: top.count
       }

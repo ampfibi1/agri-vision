@@ -97,8 +97,8 @@ describe('Agri-Vision Backend API', () => {
       assert.equal(res.status, 200);
       const body = await res.json();
       assert.equal(body.token, 'auth_tokens/mock-ephemeral-token');
-      assert.equal(body.apiVersion, 'v1alpha');
-      assert.equal(capturedVersion, 'v1alpha');
+      assert.equal(body.apiVersion, 'v1beta');
+      assert.equal(capturedVersion, 'v1beta');
       assert.equal(capturedConfig.liveConnectConstraints.model, 'models/gemini-4-live');
     });
   });

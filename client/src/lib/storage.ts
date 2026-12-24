@@ -1,4 +1,4 @@
-import type { ExhibitionSettings, ScanRecord } from '../types';
+import type { CropDiagnosis, CropMedicine, ExhibitionSettings, ScanRecord } from '../types';
 
 const HISTORY_KEY = 'agri_vision_history_v1';
 const SETTINGS_KEY = 'agri_vision_settings_v1';
@@ -42,12 +42,47 @@ export function resetSettings(): ExhibitionSettings {
   return getDefaultSettings();
 }
 
+/**
+ * Fill gaps in a diagnosis so the card can always render it. Returns null when
+ * there is no finding to show.
+ */
+export function normalizeDiagnosis(value: unknown): CropDiagnosis | null {
+  if (!value || typeof value !== 'object') return null;
+  const d = value as Partial<CropDiagnosis>;
+  const conditionBn = d.conditionBn || d.conditionEn;
+  if (!conditionBn) return null;
+  const list = (v: unknown) => (Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string') : []);
+  return {
+    cropNameBn: d.cropNameBn || d.cropNameEn || '',
+    cropNameEn: d.cropNameEn || d.cropNameBn || '',
+    conditionBn,
+    conditionEn: d.conditionEn || conditionBn,
+    severity: d.severity || 'unclear',
+    confidence: d.confidence || 'low',
+    summaryBn: d.summaryBn || d.summaryEn || '',
+    summaryEn: d.summaryEn || d.summaryBn || '',
+    symptomsBn: list(d.symptomsBn),
+    immediateStepsBn: list(d.immediateStepsBn),
+    organicRemediesBn: list(d.organicRemediesBn),
+    medicines: Array.isArray(d.medicines) ? d.medicines.filter((m): m is CropMedicine => Boolean(m?.nameBn)) : [],
+    preventionBn: list(d.preventionBn),
+    needOfficerVisit: Boolean(d.needOfficerVisit),
+    followUpQuestionBn: d.followUpQuestionBn || ''
+  };
+}
+
 export function loadHistory(): ScanRecord[] {
   try {
     const raw = localStorage.getItem(HISTORY_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((item: Partial<ScanRecord> | null) => {
+      const diagnosis = normalizeDiagnosis(item?.diagnosis);
+      return item?.id && diagnosis
+        ? [{ ...item, thumbnailDataUrl: item.thumbnailDataUrl || '', diagnosis } as ScanRecord]
+        : [];
+    });
   } catch {
     return [];
   }
@@ -56,13 +91,15 @@ export function loadHistory(): ScanRecord[] {
 export function saveScanRecord(record: ScanRecord): ScanRecord[] {
   const existing = loadHistory();
   const next = [record, ...existing].slice(0, MAX_HISTORY);
-  try {
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(next));
-  } catch {
-    // If localStorage quota is full, trim older thumbnails
-    const compact = next.slice(0, 8);
-    localStorage.setItem(HISTORY_KEY, JSON.stringify(compact));
-    return compact;
+  // When storage is full, drop the oldest records until the rest fits. Never
+  // throw: the farmer must still see the report that was just made.
+  for (let count = next.length; count > 0; count = Math.floor(count / 2)) {
+    try {
+      localStorage.setItem(HISTORY_KEY, JSON.stringify(next.slice(0, count)));
+      return next.slice(0, count);
+    } catch {
+      // still too big, try fewer
+    }
   }
   return next;
 }

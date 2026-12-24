@@ -1,4 +1,5 @@
 import { arrayBufferToBase64, PcmAudioPlayer } from './audio';
+import { toJpegDataUrl } from './image';
 import type { ExhibitionSettings, Language, LiveStatus } from '../types';
 
 /**
@@ -99,9 +100,15 @@ export class GeminiLiveController {
 
     try {
       await this.openSocket();
-      await this.startAudioCapture(stream);
-      this.startVideoFrameLoop(videoElement);
+      if (!this.stopped) await this.startAudioCapture(stream);
+      // The farmer may have ended the session while the above was still opening.
+      if (this.stopped) {
+        this.cleanupMedia();
+        return;
+      }
+      this.startVideoFrameLoop();
     } catch (err) {
+      if (this.stopped) return;
       await this.stop();
       const message = err instanceof Error ? err.message : 'Failed to start live session';
       this.callbacks.onStatusChange('error', message);
@@ -176,6 +183,13 @@ export class GeminiLiveController {
     }
   }
 
+  private flushFarmer() {
+    if (this.farmerBuffer.trim()) {
+      this.callbacks.onFarmerTranscript(this.farmerBuffer.trim(), true);
+      this.farmerBuffer = '';
+    }
+  }
+
   private flushAssistant() {
     if (this.assistantBuffer.trim()) {
       this.callbacks.onAssistantTranscript(this.assistantBuffer.trim(), true);
@@ -214,13 +228,12 @@ export class GeminiLiveController {
       case 'interrupted':
         // Barge-in: the farmer started talking, stop playback immediately.
         this.player.interrupt();
+        // The question goes above the answer that was cut off.
+        this.flushFarmer();
         this.flushAssistant();
         return;
       case 'turnComplete':
-        if (this.farmerBuffer.trim()) {
-          this.callbacks.onFarmerTranscript(this.farmerBuffer.trim(), true);
-          this.farmerBuffer = '';
-        }
+        this.flushFarmer();
         this.flushAssistant();
         return;
       case 'requestHiRes':
@@ -230,7 +243,13 @@ export class GeminiLiveController {
         this.callbacks.onToolActivity?.({ name: msg.name, phase: msg.phase, result: msg.result });
         return;
       case 'error':
+        if (msg.code === 'BAD_MESSAGE') {
+          console.warn('[live] server rejected a message:', msg.message);
+          return;
+        }
+        // Everything else is final: the server has given up, so do not reconnect.
         this.callbacks.onStatusChange('error', msg.message || msg.code || 'Live session error');
+        void this.stop();
         return;
     }
   }
@@ -247,19 +266,8 @@ export class GeminiLiveController {
   }
 
   private captureJpeg(maxWidth: number, quality: number): string | null {
-    const video = this.videoElement;
-    if (!video || video.readyState < 2) return null;
-    const vw = video.videoWidth || 640;
-    const vh = video.videoHeight || 480;
-    const w = Math.min(maxWidth, vw);
-    const h = Math.max(1, Math.round((vh / vw) * w));
-    const canvas = document.createElement('canvas');
-    canvas.width = w;
-    canvas.height = h;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.drawImage(video, 0, 0, w, h);
-    return canvas.toDataURL('image/jpeg', quality).split(',')[1] || null;
+    if (!this.videoElement) return null;
+    return toJpegDataUrl(this.videoElement, maxWidth, quality)?.split(',')[1] || null;
   }
 
   /** Full-resolution still for the server-side disease classifier. */
@@ -284,6 +292,7 @@ export class GeminiLiveController {
 
     try {
       await ctx.audioWorklet.addModule('/audio-worklet-processor.js');
+      if (this.stopped) return;
       const node = new AudioWorkletNode(ctx, 'pcm16-capture-processor');
       node.port.onmessage = (event: MessageEvent<{ pcmBuffer: ArrayBuffer; rms: number }>) => {
         if (this.muted || !this.ws) {
@@ -296,6 +305,7 @@ export class GeminiLiveController {
       source.connect(node);
       this.workletNode = node;
     } catch {
+      if (this.stopped) return;
       // Fallback for older WebViews where AudioWorklet may not be supported
       const processor = ctx.createScriptProcessor(4096, 1, 1);
       processor.onaudioprocess = (ev) => {
@@ -320,7 +330,7 @@ export class GeminiLiveController {
     }
   }
 
-  private startVideoFrameLoop(_videoElement: HTMLVideoElement) {
+  private startVideoFrameLoop() {
     const sendFrame = () => {
       const data = this.captureJpeg(LOW_RES_WIDTH, 0.65);
       if (data) this.send({ type: 'video', data });

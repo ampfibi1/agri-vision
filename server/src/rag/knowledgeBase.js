@@ -35,7 +35,10 @@ export const SAFE_FALLBACK_MESSAGE_BN =
 
 /** Crop aliases so "paddy", "ধান" and "rice" all match a chunk tagged "rice". */
 const CROP_ALIASES = {
-  rice: ['rice', 'paddy', 'dhan', 'ধান'],
+  // Listed before potato so "sweet potato" does not get potato treatments.
+  'sweet potato': ['sweet potato', 'মিষ্টি আলু'],
+  // Aman/Aus/Boro are rice seasons; "আমন" would otherwise look like "আম" (mango).
+  rice: ['rice', 'paddy', 'dhan', 'aman', 'aus', 'boro', 'ধান', 'আমন', 'আউশ', 'বোরো'],
   tomato: ['tomato', 'টমেটো'],
   potato: ['potato', 'আলু'],
   brinjal: ['brinjal', 'eggplant', 'aubergine', 'বেগুন'],
@@ -59,12 +62,24 @@ const GENERIC_TERMS = new Set(
 );
 
 export function normalizeCrop(crop = '') {
-  const c = String(crop).trim().toLowerCase();
+  const c = String(crop).trim().toLowerCase().normalize('NFC');
   if (!c) return '';
+  const words = c.split(/[^\p{L}\p{N}\p{M}]+/u).filter(Boolean);
   for (const [canonical, aliases] of Object.entries(CROP_ALIASES)) {
-    if (aliases.some((a) => c === a || c.includes(a))) return canonical;
+    if (aliases.some((a) => matchesAlias(c, words, a.normalize('NFC')))) return canonical;
   }
   return c;
+}
+
+/** Whole-word match, allowing English plurals and Bangla case endings (ধানের, আলুর). */
+function matchesAlias(phrase, words, alias) {
+  if (alias.includes(' ')) return phrase.includes(alias);
+  const isBangla = /\p{Script=Bengali}/u.test(alias);
+  return words.some((w) => {
+    if (w === alias) return true;
+    if (!w.startsWith(alias)) return false;
+    return (isBangla ? /^(ের|র|ে|এর|গাছ.*)$/u : /^e?s$/).test(w.slice(alias.length));
+  });
 }
 
 function cosine(a, b) {
@@ -168,7 +183,8 @@ export class KnowledgeBase {
 
     const searchText = salient.length ? salient.join(' ') : topicText;
     const bm25Hits = this.bm25
-      .search(searchText, 50)
+      // Rank every chunk before filtering, so other crops cannot crowd this one out.
+      .search(searchText, this.chunks.length)
       .filter((h) => candidateIds.has(h.id))
       .filter((h) => !salient.length || h.matchedTerms.length / salient.length >= this.minCoverage);
 
@@ -222,5 +238,9 @@ export class KnowledgeBase {
 /** Build a KnowledgeBase from an index file on disk. */
 export function loadKnowledgeBase(indexPath, { embedQuery = null, ...opts } = {}) {
   const index = loadIndexFile(indexPath);
-  return new KnowledgeBase({ chunks: index.chunks, embedQuery, ...opts });
+  // Vectors from different models are not comparable: always embed the query
+  // with the model the index was built with.
+  const embed =
+    embedQuery && index.embeddingModel ? (text) => embedQuery(text, index.embeddingModel) : null;
+  return new KnowledgeBase({ chunks: index.chunks, embedQuery: embed, ...opts });
 }

@@ -18,6 +18,7 @@ import {
 import { DiagnosisCard, MedicineInteractiveList } from './components/DiagnosisCard';
 import { SettingsModal } from './components/SettingsModal';
 import { speakText, stopSpeaking } from './lib/audio';
+import { resizeImage, toJpegDataUrl } from './lib/image';
 import { askAgriQuestion, checkServerHealth, diagnosePlantSnapshot } from './lib/diagnoseApi';
 import { GeminiLiveController, type ToolActivity } from './lib/geminiLive';
 import { BANGLADESH_COMMON_MEDICINES, BANGLADESH_CROPS, COPY, getSeverityMeta } from './lib/i18n';
@@ -45,6 +46,27 @@ function createId() {
   return `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
 }
 
+const PHOTO_MAX_WIDTH = 960;
+const THUMBNAIL_MAX_WIDTH = 480;
+
+function videoConstraints(facing: 'environment' | 'user'): MediaTrackConstraints {
+  return { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } };
+}
+
+function stopTracks(stream: MediaStream) {
+  for (const track of stream.getTracks()) track.stop();
+}
+
+function describeCameraError(err: unknown, language: Language): string {
+  const name = err instanceof DOMException ? err.name : '';
+  if (name === 'NotAllowedError') {
+    return language === 'bn'
+      ? 'ক্যামেরা ও মাইকের অনুমতি দেওয়া হয়নি। ফোনের সেটিংস থেকে অনুমতি দিয়ে আবার চেষ্টা করুন'
+      : 'Camera and microphone access was not allowed. Allow it in your phone settings and try again';
+  }
+  if (err instanceof Error && !name) return err.message;
+  return language === 'bn' ? 'ক্যামেরা চালু করা যায়নি' : 'Could not start the camera';
+}
 
 /** Short on-screen note when the live assistant examines a leaf or checks the manuals. */
 function describeToolActivity(activity: ToolActivity, language: Language): string | null {
@@ -62,6 +84,9 @@ function describeToolActivity(activity: ToolActivity, language: Language): strin
         return bn ? '🍃 এটা আগের পাতা, অন্য একটি পাতা দেখান' : '🍃 Same leaf as before, show a different one';
       case 'ok': {
         if (!r.disease_name) return null;
+        if (r.disease_name === 'healthy') {
+          return bn ? `✅ ${n}টি পাতা দেখে গাছটি সুস্থ মনে হচ্ছে` : `✅ The plant looks healthy (${n} leaves checked)`;
+        }
         const pct = Math.round((r.confidence ?? 0) * 100);
         return bn
           ? `✅ রোগ নিশ্চিত: ${r.disease_name} (${n}টি পাতা দেখে, ${pct}% নিশ্চিত)`
@@ -71,6 +96,10 @@ function describeToolActivity(activity: ToolActivity, language: Language): strin
         return bn ? '⚠️ পাতাগুলো দেখে নিশ্চিত হওয়া যায়নি, কৃষি অফিসারকে দেখান বা ১৬১২৩ এ কল করুন' : '⚠️ Leaves did not agree: show the plant to an officer or call 16123';
       case 'low_confidence':
         return bn ? '🔍 ছবি পরিষ্কার নয়, পাতাটা আরও কাছে ও আলোতে ধরুন' : '🔍 Image unclear: hold the leaf closer, in good light';
+      case 'no_image':
+        return bn ? '📷 ক্যামেরার ছবি পাওয়া যায়নি, পাতার দিকে ক্যামেরা ধরুন' : '📷 No camera picture: point the camera at the leaf';
+      case 'error':
+        return bn ? '⚠️ পাতাটা পরীক্ষা করা যায়নি, আবার চেষ্টা করুন' : '⚠️ Could not check this leaf, please try again';
       default:
         return null;
     }
@@ -118,6 +147,9 @@ export default function App() {
   const streamRef = useRef<MediaStream | null>(null);
   const liveCtrlRef = useRef<GeminiLiveController | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  /** Changes on every start and stop, so a start that was cancelled can tell. */
+  const sessionSeqRef = useRef(0);
+  const flippingRef = useRef(false);
 
   const t = COPY[language];
   const selectedCrop = BANGLADESH_CROPS.find((c) => c.id === selectedCropId) || BANGLADESH_CROPS[0];
@@ -159,9 +191,7 @@ export default function App() {
 
   const stopCameraStream = () => {
     if (streamRef.current) {
-      for (const track of streamRef.current.getTracks()) {
-        track.stop();
-      }
+      stopTracks(streamRef.current);
       streamRef.current = null;
     }
     if (videoRef.current) {
@@ -171,6 +201,7 @@ export default function App() {
   };
 
   const stopEverything = async () => {
+    sessionSeqRef.current += 1;
     stopSpeaking();
     setLeafExam(null);
     if (liveCtrlRef.current) {
@@ -201,14 +232,11 @@ export default function App() {
 
     try {
       return await navigator.mediaDevices.getUserMedia({
-        video: {
-          facingMode: { ideal: preferredFacing },
-          width: { ideal: 1280 },
-          height: { ideal: 720 }
-        },
+        video: videoConstraints(preferredFacing),
         audio: audioConstraints
       });
-    } catch {
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'NotAllowedError') throw err;
       // Fallback if exact facing mode fails (e.g. desktop webcam)
       return await navigator.mediaDevices.getUserMedia({
         video: true,
@@ -218,26 +246,39 @@ export default function App() {
   };
 
   const handleStartLive = async () => {
+    const seq = ++sessionSeqRef.current;
+    const cancelled = () => seq !== sessionSeqRef.current;
     setStatusError('');
+    setMuted(false);
+    setLeafExam(null);
     stopSpeaking();
 
     let cameraOpened = false;
     try {
       setLiveStatus('connecting');
-      const stream = streamRef.current || (await openMediaStream(facingMode));
+      const stream = streamRef.current?.active ? streamRef.current : await openMediaStream(facingMode);
+      if (cancelled()) {
+        // The farmer pressed stop while the permission prompt was open.
+        stopTracks(stream);
+        return;
+      }
       streamRef.current = stream;
 
       if (videoRef.current) {
         videoRef.current.srcObject = stream;
         await videoRef.current.play().catch(() => {});
       }
+      if (cancelled()) return;
       setCameraActive(true);
       cameraOpened = true;
 
       const controller = new GeminiLiveController({
         onStatusChange: (status, message) => {
+          if (cancelled()) return;
           if (status === 'error') {
             setLiveStatus('idle');
+            setDraftFarmerText('');
+            setDraftAssistantText('');
             setStatusError(message ? `${t.liveFallbackNote} (${message})` : t.liveFallbackNote);
             return;
           }
@@ -270,11 +311,15 @@ export default function App() {
         onToolActivity: (activity) => {
           if (activity.name === 'diagnose_crop_disease' && activity.phase === 'done' && activity.result) {
             const r = activity.result;
-            setLeafExam({
-              checked: r.leaves_checked ?? 0,
-              needed: r.leaves_needed ?? 5,
-              done: r.status === 'ok' || r.status === 'inconclusive'
-            });
+            // A failed check carries no count: keep the progress shown so far.
+            const checked = r.leaves_checked;
+            if (checked !== undefined) {
+              setLeafExam({
+                checked,
+                needed: r.leaves_needed ?? 5,
+                done: r.status === 'ok' || r.status === 'inconclusive'
+              });
+            }
           }
           const text = describeToolActivity(activity, language);
           if (!text) return;
@@ -298,35 +343,49 @@ export default function App() {
         settings
       });
     } catch (err) {
+      if (cancelled()) return;
       if (cameraOpened) {
         setLiveStatus('idle');
         setStatusError(t.liveFallbackNote);
       } else {
-        const msg =
-          err instanceof Error
-            ? err.message
-            : language === 'bn'
-              ? 'ক্যামেরা চালু করা যায়নি'
-              : 'Could not start camera';
-        setStatusError(msg);
+        setStatusError(describeCameraError(err, language));
         setLiveStatus('error');
         stopCameraStream();
       }
     }
   };
 
+  /** Swap only the video track, so a live conversation and its leaf count carry on. */
   const handleFlipCamera = async () => {
-    const nextFacing = facingMode === 'environment' ? 'user' : 'environment';
-    setFacingMode(nextFacing);
-    if (!cameraActive) return;
+    const stream = streamRef.current;
+    if (!stream || flippingRef.current) return;
+    flippingRef.current = true;
 
-    const wasLive = liveStatus === 'live' || liveStatus === 'connecting';
-    await stopEverything();
-    if (wasLive) {
-      // Restart with flipped camera
-      setTimeout(() => {
-        void handleStartLive();
-      }, 150);
+    const openCamera = async (facing: 'environment' | 'user') => {
+      const fresh = await navigator.mediaDevices.getUserMedia({ video: videoConstraints(facing) });
+      if (streamRef.current !== stream) {
+        stopTracks(fresh);
+        return;
+      }
+      for (const track of fresh.getVideoTracks()) stream.addTrack(track);
+      if (videoRef.current) {
+        videoRef.current.srcObject = stream;
+        await videoRef.current.play().catch(() => {});
+      }
+      setFacingMode(facing);
+    };
+
+    // Most phones cannot open two cameras at once: release the current one first.
+    for (const track of stream.getVideoTracks()) {
+      track.stop();
+      stream.removeTrack(track);
+    }
+    try {
+      await openCamera(facingMode === 'environment' ? 'user' : 'environment');
+    } catch {
+      await openCamera(facingMode).catch((err) => setStatusError(describeCameraError(err, language)));
+    } finally {
+      flippingRef.current = false;
     }
   };
 
@@ -336,21 +395,8 @@ export default function App() {
     liveCtrlRef.current?.setMuted(next);
   };
 
-  const captureCurrentVideoFrame = (): string | null => {
-    const video = videoRef.current;
-    if (!video || video.readyState < 2) return null;
-    const canvas = document.createElement('canvas');
-    const vw = video.videoWidth || 800;
-    const vh = video.videoHeight || 600;
-    const targetW = Math.min(960, vw);
-    const targetH = Math.round((vh / vw) * targetW);
-    canvas.width = targetW;
-    canvas.height = targetH;
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return null;
-    ctx.drawImage(video, 0, 0, targetW, targetH);
-    return canvas.toDataURL('image/jpeg', 0.85);
-  };
+  const captureCurrentVideoFrame = (): string | null =>
+    videoRef.current ? toJpegDataUrl(videoRef.current, PHOTO_MAX_WIDTH, 0.85) : null;
 
   const runDiagnosisOnImage = async (dataUrl: string) => {
     setDiagnosing(true);
@@ -359,7 +405,7 @@ export default function App() {
 
     try {
       const noteParts = [selectedCrop.hint, questionInput.trim()].filter(Boolean).join('. ');
-      const { diagnosis } = await diagnosePlantSnapshot({
+      const diagnosis = await diagnosePlantSnapshot({
         imageDataUrl: dataUrl,
         language,
         note: noteParts,
@@ -369,10 +415,12 @@ export default function App() {
       setActiveTab('diagnosis');
       setMobileScreen('diagnosis');
 
+      // Full photos fill the phone's 5 MB of storage after about 20 reports.
+      const thumbnailDataUrl = await resizeImage(dataUrl, THUMBNAIL_MAX_WIDTH, 0.7).catch(() => dataUrl);
       const updatedHistory = saveScanRecord({
         id: createId(),
         createdAt: new Date().toISOString(),
-        thumbnailDataUrl: dataUrl,
+        thumbnailDataUrl,
         diagnosis
       });
       setHistory(updatedHistory);
@@ -401,29 +449,22 @@ export default function App() {
     await runDiagnosisOnImage(frame);
   };
 
-  const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handlePhotoUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
 
-    const reader = new FileReader();
-    reader.onload = () => {
-      const img = new Image();
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        const maxW = 960;
-        const scale = img.width > maxW ? maxW / img.width : 1;
-        canvas.width = Math.round(img.width * scale);
-        canvas.height = Math.round(img.height * scale);
-        const ctx = canvas.getContext('2d');
-        if (!ctx) return;
-        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        const compressed = canvas.toDataURL('image/jpeg', 0.85);
-        void runDiagnosisOnImage(compressed);
-      };
-      img.src = String(reader.result || '');
-    };
-    reader.readAsDataURL(file);
     e.target.value = '';
+
+    const url = URL.createObjectURL(file);
+    try {
+      await runDiagnosisOnImage(await resizeImage(url, PHOTO_MAX_WIDTH, 0.85));
+    } catch {
+      setStatusError(
+        language === 'bn' ? 'ছবিটি খোলা যায়নি। অন্য একটি ছবি দিন' : 'Could not open that picture. Please try another one'
+      );
+    } finally {
+      URL.revokeObjectURL(url);
+    }
   };
 
   const handleSendQuestion = async (e: React.FormEvent) => {
@@ -447,7 +488,7 @@ export default function App() {
     setAskingText(true);
     try {
       const snapshot = captureCurrentVideoFrame() || latestPreview || undefined;
-      const { answer } = await askAgriQuestion({
+      const answer = await askAgriQuestion({
         question: text,
         imageDataUrl: snapshot,
         language,
@@ -776,7 +817,6 @@ export default function App() {
               ref={fileInputRef}
               type="file"
               accept="image/*"
-              capture="environment"
               onChange={handlePhotoUpload}
               className="hidden"
             />
@@ -1072,20 +1112,19 @@ export default function App() {
         {t.rightsNotice}
       </footer>
 
-      <SettingsModal
-        open={settingsOpen}
-        language={language}
-        settings={settings}
-        onClose={() => setSettingsOpen(false)}
-        onSave={(next) => {
-          saveSettings(next);
-          setSettings(loadSettings());
-        }}
-        onReset={() => {
-          const restored = resetSettings();
-          setSettings(restored);
-        }}
-      />
+      {/* Mounted only while open, so the form always starts from the saved settings. */}
+      {settingsOpen && (
+        <SettingsModal
+          language={language}
+          settings={settings}
+          onClose={() => setSettingsOpen(false)}
+          onSave={(next) => {
+            saveSettings(next);
+            setSettings(loadSettings());
+          }}
+          onReset={() => setSettings(resetSettings())}
+        />
+      )}
     </div>
   );
 }

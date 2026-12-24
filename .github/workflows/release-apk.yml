@@ -19,7 +19,7 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v6
         with:
-          node-version: '20'
+          node-version: '24'
           package-manager-cache: false
 
       - name: Setup Java (Android SDK)
@@ -73,11 +73,25 @@ jobs:
         working-directory: ./client
         run: npx cap sync android
 
+      # Android only installs an update signed with the same key as the installed
+      # app. Without this secret every run gets a new throwaway key.
+      - name: Restore signing key
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "::warning::ANDROID_KEYSTORE_BASE64 is not set: users must uninstall the old app before installing this APK."
+            exit 0
+          fi
+          mkdir -p ~/.android
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
+
       - name: Build installable Android APK
         working-directory: ./client/android
         run: |
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleDebug --no-daemon \
+            -PappVersionCode=${{ github.run_number }} -PappVersionName=1.0.${{ github.run_number }}
 
       - name: Prepare APK asset
         run: cp client/android/app/build/outputs/apk/debug/app-debug.apk agri-vision.apk

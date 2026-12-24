@@ -81,6 +81,7 @@ PORT=3001
 ```
 
 ### 2. Install Dependencies
+Requires Node.js 22 or newer (`@google/genai` 3.x needs it).
 ```bash
 npm --prefix server install
 npm --prefix client install
@@ -102,6 +103,12 @@ npm --prefix server start
 ### 5. Automated Android APK Releases on GitHub
 Push to `main` (or trigger **Actions -> Build & Release Android APK**). Configure the GitHub Repository Secret under **Settings -> Secrets and variables -> Actions**:
 - `VITE_API_BASE_URL` — URL of your deployed `server/` (for example via `render.yaml` or `Dockerfile`), so downloaded APKs connect automatically with zero setup while keeping `GEMINI_API_KEY` strictly on the backend.
+- `ANDROID_KEYSTORE_BASE64` — a permanent signing key, so phones can install a new APK over the old one. Create it once, keep a private backup, and paste the base64 text of the file into the secret:
+  ```bash
+  keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Agri-Vision"
+  base64 -w0 debug.keystore
+  ```
+  Without it, users must uninstall the old app before installing each new version.
 - Exhibitors can also tap the gear icon in the top-right header of the app to point an already-installed APK to a local laptop server (`http://<laptop-ip>:3001`) if needed.
 
 ---

@@ -49,7 +49,8 @@ export function estimateTokens(text = '') {
  * body text...
  */
 export function parseDocument(raw, fallbackTitle = 'Untitled source') {
-  const text = String(raw).replace(/\r\n/g, '\n');
+  // Notepad and some PDF tools add a BOM, which would hide the front matter.
+  const text = String(raw).replace(/^\uFEFF/, '').replace(/\r\n/g, '\n');
   const meta = {};
   let body = text;
 

@@ -53,7 +53,9 @@ if (!noEmbed && chunks.length) {
   } else {
     const ai = new GoogleGenAI({ apiKey: config.geminiApiKey });
     const embedder = createEmbedder(ai, config.embeddingModel);
-    const vectors = await embedder.embedDocuments(chunks.map((c) => c.text));
+    const vectors = await embedder.embedDocuments(
+      chunks.map((c) => ({ text: c.text, title: c.metadata.disease_or_pest || c.metadata.source_title }))
+    );
     vectors.forEach((v, i) => {
       chunks[i].embedding = v;
     });
