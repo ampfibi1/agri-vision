@@ -19,6 +19,12 @@
  *   2. Otherwise -> Gemini vision with a structured, numeric-confidence schema.
  */
 
+import { normalizeCrop } from '../rag/knowledgeBase.js';
+import { isHealthyFinding } from './examination.js';
+
+/** A farmer is waiting on a live call: give up rather than hang the conversation. */
+const CLASSIFY_TIMEOUT_MS = 20000;
+
 export const VISION_RESULT_SCHEMA = {
   type: 'OBJECT',
   properties: {
@@ -45,10 +51,6 @@ const VISION_PROMPT = (cropType, notes) =>
 Be strict about image quality: if the leaf is blurry, dark, far away or not visible, set image_quality accordingly and confidence below 0.5.
 Return JSON only.`;
 
-function normalize(s) {
-  return String(s || '').trim().toLowerCase();
-}
-
 function clamp01(n) {
   const x = Number(n);
   if (!Number.isFinite(x)) return 0;
@@ -70,7 +72,8 @@ export async function classifyWithGemini({ ai, model, imageBase64, mimeType, cro
     config: {
       responseMimeType: 'application/json',
       responseSchema: VISION_RESULT_SCHEMA,
-      temperature: 0
+      temperature: 0,
+      httpOptions: { timeout: CLASSIFY_TIMEOUT_MS }
     }
   });
   const parsed = JSON.parse(res.text || '{}');
@@ -84,7 +87,8 @@ export async function classifyWithEndpoint({ url, apiKey, imageBase64, mimeType,
       'Content-Type': 'application/json',
       ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {})
     },
-    body: JSON.stringify({ image_base64: imageBase64, mime_type: mimeType || 'image/jpeg', crop_type: cropType })
+    body: JSON.stringify({ image_base64: imageBase64, mime_type: mimeType || 'image/jpeg', crop_type: cropType }),
+    signal: AbortSignal.timeout(CLASSIFY_TIMEOUT_MS)
   });
   if (!res.ok) throw new Error(`Vision model endpoint returned ${res.status}`);
   const data = await res.json();
@@ -112,7 +116,8 @@ export async function diagnoseCropDisease(
     examination &&
     (args.start_new_examination === true ||
       examination.concluded ||
-      (cropType && examination.cropType && cropType.toLowerCase() !== examination.cropType.toLowerCase()))
+      // "rice", "paddy" and "ধান" are the same crop: do not throw away checked leaves.
+      (cropType && examination.cropType && normalizeCrop(cropType) !== normalizeCrop(examination.cropType)))
   ) {
     examination.reset(cropType);
   }
@@ -144,7 +149,7 @@ export async function diagnoseCropDisease(
     const step = examination.addLeaf(raw, imageKey);
     if (step.status !== 'ok') return step;
     const result = { ...step, model: raw.backend || 'unknown' };
-    if (normalize(result.disease_name) === 'healthy') return result;
+    if (result.disease_name === 'healthy') return result;
     const treatment = knowledgeBase
       ? await knowledgeBase.query({ crop: cropType || raw.crop_detected || '', topic: result.disease_name })
       : null;
@@ -152,9 +157,11 @@ export async function diagnoseCropDisease(
   }
 
   const confidence = Number(clamp01(raw.confidence).toFixed(2));
-  const diseaseName = String(raw.disease_name || 'unclear');
+  const healthy = isHealthyFinding(raw.disease_name, cropType);
+  const diseaseName = healthy ? 'healthy' : String(raw.disease_name || 'unclear');
 
-  if (confidence < threshold || diseaseName.toLowerCase() === 'unclear') {
+  // Written as !(>=) so an invalid threshold rejects instead of letting everything pass.
+  if (!(confidence >= threshold) || diseaseName.toLowerCase() === 'unclear') {
     return {
       status: 'low_confidence',
       confidence,
@@ -172,9 +179,7 @@ export async function diagnoseCropDisease(
     model: raw.backend || 'unknown'
   };
 
-  if (diseaseName.toLowerCase() === 'healthy') {
-    return result;
-  }
+  if (healthy) return result;
 
   // Confidence passed: immediately fetch verified treatment from the RAG layer.
   const treatment = knowledgeBase

@@ -101,8 +101,11 @@ export class PcmAudioPlayer {
   }
 }
 
+/** Android's WebView (the APK) has no speech synthesis, so callers hide the button there. */
+export const canSpeak = typeof window !== 'undefined' && 'speechSynthesis' in window;
+
 export function speakText(text: string, lang: 'bn' | 'en', onEnd?: () => void) {
-  if (typeof window === 'undefined' || !('speechSynthesis' in window)) {
+  if (!canSpeak) {
     onEnd?.();
     return;
   }
@@ -130,7 +133,7 @@ export function speakText(text: string, lang: 'bn' | 'en', onEnd?: () => void) {
 }
 
 export function stopSpeaking() {
-  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  if (canSpeak) {
     window.speechSynthesis.cancel();
   }
 }

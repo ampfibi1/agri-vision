@@ -4,6 +4,7 @@ class Pcm16CaptureProcessor extends AudioWorkletProcessor {
     this.targetRate = 16000;
     this.buffer = [];
     this.chunkSamples = 2048; // ~128ms at 16kHz
+    this.readPos = 0; // where the next sample falls inside the coming block
   }
 
   process(inputs) {
@@ -15,18 +16,13 @@ class Pcm16CaptureProcessor extends AudioWorkletProcessor {
     const channel = input[0];
     const ratio = sampleRate / this.targetRate;
 
-    if (Math.abs(ratio - 1) < 0.01) {
-      for (let i = 0; i < channel.length; i++) {
-        this.buffer.push(channel[i]);
-      }
-    } else {
-      for (let pos = 0; pos < channel.length; pos += ratio) {
-        const idx = Math.floor(pos);
-        if (idx < channel.length) {
-          this.buffer.push(channel[idx]);
-        }
-      }
+    // Carry the fractional position across blocks: restarting at 0 every 128
+    // samples would add extra samples and make the voice slightly slow.
+    let pos = this.readPos;
+    for (; pos < channel.length; pos += ratio) {
+      this.buffer.push(channel[Math.floor(pos)]);
     }
+    this.readPos = pos - channel.length;
 
     while (this.buffer.length >= this.chunkSamples) {
       const slice = this.buffer.splice(0, this.chunkSamples);

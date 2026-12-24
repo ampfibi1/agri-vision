@@ -9,6 +9,8 @@ import {
   DIAGNOSIS_JSON_SCHEMA,
   buildSnapshotPrompt
 } from './prompts.js';
+import { allowedOrigins } from './config.js';
+import { parseDiagnosis } from './diagnosis.js';
 import { loadKnowledgeBase } from './rag/knowledgeBase.js';
 import { createEmbedder } from './rag/embeddings.js';
 import { classifyWithEndpoint, classifyWithGemini, diagnoseCropDisease } from './vision_tools/diagnoseCropDisease.js';
@@ -37,13 +39,64 @@ function isModelNotFoundError(err) {
   return msg.includes('not found') || msg.includes('is not supported') || err?.status === 404;
 }
 
+/** Overloaded, rate limited or briefly broken: another model may still answer. */
+function isTransientError(err) {
+  return [429, 500, 502, 503, 504].includes(Number(err?.status));
+}
+
+/** Tried in order after the configured model. */
+const FALLBACK_MODELS = ['gemini-3.6-flash', 'gemini-3.5-flash-lite'];
+const GENERATE_TIMEOUT_MS = 45000;
+const IMAGE_MIME_RE = /^image\/(jpeg|png|webp|heic|heif)$/;
+
+function imageMimeType(value) {
+  return typeof value === 'string' && IMAGE_MIME_RE.test(value) ? value : 'image/jpeg';
+}
+
+/**
+ * Ask the configured model, moving on to a fallback when a model is missing,
+ * busy, or returns something `parse` rejects.
+ */
+async function generateWithFallback({ ai, model: preferred, contents, config, parse }) {
+  let lastError = null;
+  for (const model of new Set([preferred, ...FALLBACK_MODELS])) {
+    let response;
+    try {
+      response = await ai.models.generateContent({
+        model,
+        contents,
+        config: { ...config, httpOptions: { timeout: GENERATE_TIMEOUT_MS } }
+      });
+    } catch (err) {
+      lastError = err;
+      if (isModelNotFoundError(err) || isTransientError(err)) continue;
+      break;
+    }
+    try {
+      return { value: parse(response.text || ''), modelUsed: model };
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  throw lastError;
+}
+
+/** Log the upstream details, but send the phone only a short message and a code. */
+function sendAiError(res, tag, err, message, code) {
+  console.error(`[${tag}] error:`, err);
+  if ([429, 503].includes(Number(err?.status))) {
+    return res.status(503).json({ error: 'The AI service is busy. Please try again in a minute.', code: 'AI_BUSY' });
+  }
+  return res.status(502).json({ error: message, code });
+}
+
 /** Build the shared AI services (RAG knowledge base + vision classifier). */
 export function createServices({ config, createAiClient = defaultCreateAiClient, knowledgeBase } = {}) {
   const kb =
     knowledgeBase ||
     loadKnowledgeBase(config.ragIndexPath, {
       embedQuery: config.geminiApiKey
-        ? (text) => createEmbedder(createAiClient(config.geminiApiKey), config.embeddingModel).embedQuery(text)
+        ? (text, model) => createEmbedder(createAiClient(config.geminiApiKey), model).embedQuery(text)
         : null
     });
 
@@ -66,7 +119,7 @@ export function createApp({
 
   app.use(
     cors({
-      origin: config.allowedOrigin === '*' ? true : config.allowedOrigin.split(',').map((s) => s.trim()),
+      origin: allowedOrigins(config.allowedOrigin) || true,
       methods: ['GET', 'POST', 'OPTIONS']
     })
   );
@@ -104,8 +157,9 @@ export function createApp({
 
       // Legacy path for APKs <= v1.0.4 that connect to Gemini directly. New
       // clients use the /api/live WebSocket proxy so tools run on the server.
-      // Ephemeral tokens live on v1beta for current SDKs/models.
-      const ai = createAiClient(config.geminiApiKey, 'v1alpha');
+      // Ephemeral tokens only work with v1beta:
+      // https://ai.google.dev/gemini-api/docs/live-api/ephemeral-tokens
+      const ai = createAiClient(config.geminiApiKey, 'v1beta');
       const expireTime = new Date(Date.now() + 30 * 60 * 1000).toISOString();
       const newSessionExpireTime = new Date(Date.now() + 2 * 60 * 1000).toISOString();
 
@@ -152,7 +206,7 @@ export function createApp({
           return res.json({
             token: tokenResponse.name,
             model,
-            apiVersion: 'v1alpha',
+            apiVersion: 'v1beta',
             expiresAt: expireTime
           });
         } catch (err) {
@@ -166,11 +220,7 @@ export function createApp({
 
       throw lastLiveError || new Error('Failed to mint ephemeral Gemini Live token.');
     } catch (err) {
-      console.error('[live-token] error:', err);
-      return res.status(502).json({
-        error: err?.message || 'Failed to mint ephemeral Gemini Live token.',
-        code: 'LIVE_TOKEN_ERROR'
-      });
+      return sendAiError(res, 'live-token', err, 'Could not start a live session.', 'LIVE_TOKEN_ERROR');
     }
   });
 
@@ -183,7 +233,7 @@ export function createApp({
     }
 
     const rawImage = req.body?.imageBase64;
-    const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/jpeg';
+    const mimeType = imageMimeType(req.body?.mimeType);
     const language = req.body?.language === 'en' ? 'en' : 'bn';
     const note = typeof req.body?.note === 'string' ? req.body.note.slice(0, 600) : '';
 
@@ -202,60 +252,28 @@ export function createApp({
       });
     }
 
-    const ai = createAiClient(config.geminiApiKey);
-    const candidateModels = [
-      ...new Set([config.diagnoseModel, 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'])
-    ];
-
-    let lastError = null;
-    for (const model of candidateModels) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: [
-            {
-              role: 'user',
-              parts: [
-                {
-                  inlineData: {
-                    mimeType,
-                    data: imageData
-                  }
-                },
-                {
-                  text: buildSnapshotPrompt(language, note)
-                }
-              ]
-            }
-          ],
-          config: {
-            systemInstruction: AGRI_VISION_SYSTEM_INSTRUCTION,
-            responseMimeType: 'application/json',
-            responseSchema: DIAGNOSIS_JSON_SCHEMA,
-            temperature: 0.2
+    try {
+      const { value: diagnosis, modelUsed } = await generateWithFallback({
+        ai: createAiClient(config.geminiApiKey),
+        model: config.diagnoseModel,
+        contents: [
+          {
+            role: 'user',
+            parts: [{ inlineData: { mimeType, data: imageData } }, { text: buildSnapshotPrompt(language, note) }]
           }
-        });
-
-        const rawText = response.text || '{}';
-        const diagnosis = JSON.parse(rawText);
-        return res.json({
-          diagnosis,
-          modelUsed: model
-        });
-      } catch (err) {
-        lastError = err;
-        if (isModelNotFoundError(err)) {
-          continue;
-        }
-        break;
-      }
+        ],
+        config: {
+          systemInstruction: AGRI_VISION_SYSTEM_INSTRUCTION,
+          responseMimeType: 'application/json',
+          responseSchema: DIAGNOSIS_JSON_SCHEMA,
+          temperature: 0.2
+        },
+        parse: parseDiagnosis
+      });
+      return res.json({ diagnosis, modelUsed });
+    } catch (err) {
+      return sendAiError(res, 'diagnose', err, 'Crop diagnosis failed.', 'DIAGNOSIS_ERROR');
     }
-
-    console.error('[diagnose] error:', lastError);
-    return res.status(502).json({
-      error: lastError?.message || 'Crop diagnosis failed.',
-      code: 'DIAGNOSIS_ERROR'
-    });
   });
 
   app.post('/api/ask', async (req, res) => {
@@ -266,9 +284,9 @@ export function createApp({
       });
     }
 
-    const question = typeof req.body?.question === 'string' ? req.body.question.trim() : '';
+    const question = typeof req.body?.question === 'string' ? req.body.question.trim().slice(0, 2000) : '';
     const imageBase64 = typeof req.body?.imageBase64 === 'string' ? stripDataUrlPrefix(req.body.imageBase64) : '';
-    const mimeType = typeof req.body?.mimeType === 'string' ? req.body.mimeType : 'image/jpeg';
+    const mimeType = imageMimeType(req.body?.mimeType);
     const language = req.body?.language === 'en' ? 'en' : 'bn';
 
     if (!question && !imageBase64) {
@@ -277,11 +295,6 @@ export function createApp({
         code: 'INVALID_INPUT'
       });
     }
-
-    const ai = createAiClient(config.geminiApiKey);
-    const candidateModels = [
-      ...new Set([config.diagnoseModel, 'gemini-3.6-flash', 'gemini-2.5-flash', 'gemini-2.0-flash'])
-    ];
 
     const parts = [];
     if (imageBase64) {
@@ -295,36 +308,21 @@ export function createApp({
           : 'এই গাছটি দেখে কী সমস্যা হয়েছে এবং করণীয় কী তা সহজ বাংলায় বলুন।')
     });
 
-    let lastError = null;
-    for (const model of candidateModels) {
-      try {
-        const response = await ai.models.generateContent({
-          model,
-          contents: [{ role: 'user', parts }],
-          config: {
-            systemInstruction: AGRI_VISION_SYSTEM_INSTRUCTION,
-            temperature: 0.3
-          }
-        });
-
-        return res.json({
-          answer: response.text || '',
-          modelUsed: model
-        });
-      } catch (err) {
-        lastError = err;
-        if (isModelNotFoundError(err)) {
-          continue;
+    try {
+      const { value: answer, modelUsed } = await generateWithFallback({
+        ai: createAiClient(config.geminiApiKey),
+        model: config.diagnoseModel,
+        contents: [{ role: 'user', parts }],
+        config: { systemInstruction: AGRI_VISION_SYSTEM_INSTRUCTION, temperature: 0.3 },
+        parse: (text) => {
+          if (!text.trim()) throw new Error('The model returned an empty answer.');
+          return text;
         }
-        break;
-      }
+      });
+      return res.json({ answer, modelUsed });
+    } catch (err) {
+      return sendAiError(res, 'ask', err, 'Failed to answer farmer question.', 'ASK_ERROR');
     }
-
-    console.error('[ask] error:', lastError);
-    return res.status(502).json({
-      error: lastError?.message || 'Failed to answer farmer question.',
-      code: 'ASK_ERROR'
-    });
   });
 
   // Section 5: direct access to the verified knowledge base (same gate as the live tool).
@@ -351,27 +349,39 @@ export function createApp({
     if (!imageData) {
       return res.status(400).json({ error: 'imageBase64 is required.', code: 'INVALID_INPUT' });
     }
-    const result = await diagnoseCropDisease(
-      { crop_type: req.body?.cropType, symptom_notes: req.body?.symptomNotes },
-      {
-        getImage: async () => ({ data: imageData, mimeType: 'image/jpeg' }),
-        classify: services.classify,
-        knowledgeBase: services.knowledgeBase,
-        threshold: config.visionConfidenceThreshold ?? 0.75
-      }
-    );
-    return res.json(result);
+    try {
+      const result = await diagnoseCropDisease(
+        { crop_type: req.body?.cropType, symptom_notes: req.body?.symptomNotes },
+        {
+          getImage: async () => ({ data: imageData, mimeType: imageMimeType(req.body?.mimeType) }),
+          classify: services.classify,
+          knowledgeBase: services.knowledgeBase,
+          threshold: config.visionConfidenceThreshold ?? 0.75
+        }
+      );
+      return res.json(result);
+    } catch (err) {
+      return sendAiError(res, 'vision', err, 'Leaf check failed.', 'VISION_ERROR');
+    }
   });
+
+  app.use('/api', (_req, res) => res.status(404).json({ error: 'Unknown API route.', code: 'NOT_FOUND' }));
 
   if (clientDistPath && fs.existsSync(clientDistPath)) {
     app.use(express.static(clientDistPath));
-    app.get('*', (req, res, next) => {
-      if (req.path.startsWith('/api/')) {
-        return next();
-      }
-      return res.sendFile(path.join(clientDistPath, 'index.html'));
-    });
+    app.get('*', (_req, res) => res.sendFile(path.join(clientDistPath, 'index.html')));
   }
+
+  // Bad JSON and oversized photos: answer in JSON instead of Express's HTML error page.
+  app.use((err, _req, res, next) => {
+    if (res.headersSent) return next(err);
+    const status = err.status >= 400 && err.status < 500 ? err.status : 500;
+    if (status === 500) console.error('[server] error:', err);
+    return res.status(status).json({
+      error: status === 413 ? 'The photo is too large.' : status === 500 ? 'Server error.' : 'Invalid request.',
+      code: status === 413 ? 'IMAGE_TOO_LARGE' : status === 500 ? 'SERVER_ERROR' : 'INVALID_INPUT'
+    });
+  });
 
   return app;
 }

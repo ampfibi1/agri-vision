@@ -4,7 +4,6 @@ import { COPY } from '../lib/i18n';
 import type { ExhibitionSettings, Language } from '../types';
 
 interface SettingsModalProps {
-  open: boolean;
   language: Language;
   settings: ExhibitionSettings;
   onClose: () => void;
@@ -13,7 +12,6 @@ interface SettingsModalProps {
 }
 
 export function SettingsModal({
-  open,
   language,
   settings,
   onClose,
@@ -22,8 +20,6 @@ export function SettingsModal({
 }: SettingsModalProps) {
   const [apiBaseUrl, setApiBaseUrl] = useState(settings.apiBaseUrl);
   const t = COPY[language];
-
-  if (!open) return null;
 
   return (
     <div
@@ -68,7 +64,6 @@ export function SettingsModal({
               className="mt-1.5 w-full rounded-xl border border-[#15803D]/18 bg-[#F4F8F5] px-3 py-2.5 text-base text-[#0F2417] outline-none focus:border-[#15803D] sm:text-sm"
             />
           </div>
-
 
           <div className="flex items-center justify-between gap-3 pt-2">
             <button

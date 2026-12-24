@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   CheckCircle2,
@@ -12,7 +12,7 @@ import {
   VolumeX
 } from 'lucide-react';
 import { COPY, getSeverityMeta } from '../lib/i18n';
-import { speakText, stopSpeaking } from '../lib/audio';
+import { canSpeak, speakText, stopSpeaking } from '../lib/audio';
 import type { CropDiagnosis, CropMedicine, Language } from '../types';
 
 interface DiagnosisCardProps {
@@ -114,6 +114,19 @@ export function DiagnosisCard({ diagnosis, language, previewImageUrl }: Diagnosi
   const cropName = language === 'en' ? diagnosis.cropNameEn : diagnosis.cropNameBn;
   const condition = language === 'en' ? diagnosis.conditionEn : diagnosis.conditionBn;
 
+  // Stop reading when the card closes, but only speech this card started: the
+  // app also reads out a new report itself.
+  const speakingRef = useRef(false);
+  useEffect(() => {
+    speakingRef.current = speaking;
+  }, [speaking]);
+  useEffect(
+    () => () => {
+      if (speakingRef.current) stopSpeaking();
+    },
+    []
+  );
+
   const handleToggleSpeech = () => {
     if (speaking) {
       stopSpeaking();
@@ -123,7 +136,8 @@ export function DiagnosisCard({ diagnosis, language, previewImageUrl }: Diagnosi
 
     const spokenContent =
       language === 'en'
-        ? `${cropName}. ${condition}. ${summary}. ${diagnosis.immediateStepsBn.slice(0, 2).join('. ')}`
+        ? // The steps exist only in Bangla, which an English voice cannot read.
+          `${cropName}. ${condition}. ${summary}`
         : `${cropName}। ${condition}। ${summary}। করণীয়: ${diagnosis.immediateStepsBn.slice(0, 2).join('। ')}`;
 
     setSpeaking(true);
@@ -159,23 +173,25 @@ export function DiagnosisCard({ diagnosis, language, previewImageUrl }: Diagnosi
           >
             {severity.label}
           </span>
-          <button
-            type="button"
-            onClick={handleToggleSpeech}
-            className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#15803D]/18 bg-[#F4F8F5] px-3 py-1.5 text-xs font-medium text-[#0F2417] transition-colors hover:bg-[#E7F0EA]"
-          >
-            {speaking ? (
-              <>
-                <VolumeX className="h-4 w-4 text-[#B91C1C]" strokeWidth={1.75} />
-                <span>{t.stopReading}</span>
-              </>
-            ) : (
-              <>
-                <Volume2 className="h-4 w-4 text-[#15803D]" strokeWidth={1.75} />
-                <span>{t.readAloud}</span>
-              </>
-            )}
-          </button>
+          {canSpeak && (
+            <button
+              type="button"
+              onClick={handleToggleSpeech}
+              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#15803D]/18 bg-[#F4F8F5] px-3 py-1.5 text-xs font-medium text-[#0F2417] transition-colors hover:bg-[#E7F0EA]"
+            >
+              {speaking ? (
+                <>
+                  <VolumeX className="h-4 w-4 text-[#B91C1C]" strokeWidth={1.75} />
+                  <span>{t.stopReading}</span>
+                </>
+              ) : (
+                <>
+                  <Volume2 className="h-4 w-4 text-[#15803D]" strokeWidth={1.75} />
+                  <span>{t.readAloud}</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
 

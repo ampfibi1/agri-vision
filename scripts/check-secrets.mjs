@@ -3,7 +3,7 @@
  * Secret hygiene check (hand-off spec Section 8, check 5).
  *
  * Fails if a Google API key appears anywhere in tracked source or the built
- * client bundle, or if client code references GEMINI_API_KEY at all.
+ * client bundle, or if client code reads any key from the build-time env.
  *   node scripts/check-secrets.mjs
  */
 import fs from 'node:fs';
@@ -12,7 +12,8 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SKIP_DIRS = new Set(['node_modules', '.git', 'build', '.gradle']);
-const KEY_RE = /AIza[0-9A-Za-z_-]{35}/g;
+// Standard Google API keys (AIza...) and the newer Gemini auth keys (AQ....).
+const KEY_RE = /AIza[0-9A-Za-z_-]{35}|\bAQ\.[0-9A-Za-z_-]{40,}/g;
 const CLIENT_DIRS = ['client/src', 'client/dist', 'client/public', 'client/android/app/src/main/assets'];
 
 const problems = [];

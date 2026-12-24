@@ -1,0 +1,9 @@
+# Keep secrets and this machine's installed packages out of the image.
+.git
+**/.env
+**/.env.*
+!.env.example
+**/node_modules
+client/dist
+client/android
+*.log

@@ -29,13 +29,18 @@
  */
 
 import { WebSocketServer } from 'ws';
-import { Modality, FunctionResponseScheduling } from '@google/genai';
+import { Modality } from '@google/genai';
+import { allowedOrigins } from '../config.js';
 import { buildLiveSystemInstruction } from '../prompts.js';
 import { AGRICULTURAL_TOOLS, createToolRouter } from './tools.js';
 
 const MAX_RECONNECTS = 5;
 const MIN_FRAME_INTERVAL_MS = 900; // enforce <= ~1 FPS upstream
 const HIRES_WAIT_MS = 3000;
+const RECONNECT_BASE_MS = 250;
+/** A Gemini session must last this long before its drop counts as a fresh problem. */
+const STABLE_SESSION_MS = 10000;
+const HEARTBEAT_MS = 30000;
 const ALLOWED_AUDIO_RATES = new Set([8000, 16000]);
 
 function safeSend(ws, payload) {
@@ -89,6 +94,8 @@ class LiveProxySession {
     this.cropHint = '';
     this.closing = false;
     this.reconnects = 0;
+    this.generation = 0;
+    this.liveSince = 0;
     this.lastFrameAt = 0;
     this.latestFrame = null;
     this.latestHiRes = null;
@@ -118,6 +125,7 @@ class LiveProxySession {
         this.language = msg.language === 'en' ? 'en' : 'bn';
         this.cropHint = typeof msg.cropHint === 'string' ? msg.cropHint.slice(0, 80).trim() : '';
         this.resumeHandle = typeof msg.resumeHandle === 'string' && msg.resumeHandle ? msg.resumeHandle : null;
+        this.reconnects = 0;
         return this.connectUpstream();
       case 'audio': {
         if (!this.upstream || typeof msg.data !== 'string') return;
@@ -126,7 +134,7 @@ class LiveProxySession {
       }
       case 'video': {
         if (typeof msg.data !== 'string') return;
-        this.latestFrame = { data: msg.data, mimeType: 'image/jpeg' };
+        this.latestFrame = { data: msg.data, mimeType: 'image/jpeg', at: Date.now() };
         const now = Date.now();
         if (!this.upstream || now - this.lastFrameAt < MIN_FRAME_INTERVAL_MS) return;
         this.lastFrameAt = now;
@@ -160,7 +168,9 @@ class LiveProxySession {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         this.hiResWaiters.delete(requestId);
-        resolve(this.latestHiRes || this.latestFrame);
+        // An old still would show the previous leaf: use whichever picture is newest.
+        const hiResIsNewer = this.latestHiRes && this.latestHiRes.at >= (this.latestFrame?.at ?? 0);
+        resolve(hiResIsNewer ? this.latestHiRes : this.latestFrame);
       }, this.deps.hiResWaitMs ?? HIRES_WAIT_MS);
       this.hiResWaiters.set(requestId, (frame) => {
         clearTimeout(timer);
@@ -181,9 +191,11 @@ class LiveProxySession {
       return this.ws.close(1011, 'missing api key');
     }
 
+    // Only one upstream at a time: drop the old one and any reconnect already queued.
+    this.dropUpstream();
+    const gen = this.generation;
     safeSend(this.ws, { type: 'status', status: this.reconnects ? 'reconnecting' : 'connecting' });
     const ai = createAiClient(config.geminiApiKey, 'v1beta');
-    const gen = (this.generation = (this.generation || 0) + 1);
 
     try {
       const session = await ai.live.connect({
@@ -202,37 +214,60 @@ class LiveProxySession {
           onclose: (e) => gen === this.generation && this.handleUpstreamClose(e)
         }
       });
-      if (this.closing) {
+      if (this.closing || gen !== this.generation) {
         session.close();
         return;
       }
       this.upstream = session;
-      this.reconnects = 0;
+      this.liveSince = Date.now();
       safeSend(this.ws, { type: 'status', status: 'live' });
     } catch (err) {
+      if (this.closing || gen !== this.generation) return;
       console.error('[live-proxy] connect failed:', err);
+      // Handles expire. After a second failure start fresh rather than retrying a dead one.
+      if (this.reconnects >= 1) this.resumeHandle = null;
       this.scheduleReconnect(err?.message || 'connect failed');
     }
   }
 
-  handleUpstreamClose(ev) {
+  /** Forget the current upstream; its late events no longer match `generation`. */
+  dropUpstream() {
+    const old = this.upstream;
     this.upstream = null;
-    if (this.closing) return;
+    this.generation += 1;
+    this.liveSince = 0;
+    clearTimeout(this.reconnectTimer);
+    this.reconnectTimer = null;
+    try {
+      old?.close();
+    } catch {
+      /* already closed */
+    }
+  }
+
+  handleUpstreamClose(ev) {
+    // A close during setup also rejects connect(), which schedules the retry.
+    if (this.closing || !this.upstream) return;
+    this.upstream = null;
     this.scheduleReconnect(ev?.reason || `code ${ev?.code}`);
   }
 
   scheduleReconnect(reason) {
-    if (this.closing || this.reconnecting) return;
+    if (this.closing || this.reconnectTimer) return;
+    // Sessions that die right after connecting (quota, bad setup) keep counting
+    // toward the limit, so they cannot retry forever.
+    if (this.liveSince && Date.now() - this.liveSince >= STABLE_SESSION_MS) this.reconnects = 0;
+    this.liveSince = 0;
     if (this.reconnects >= MAX_RECONNECTS) {
-      safeSend(this.ws, { type: 'error', code: 'UPSTREAM_CLOSED', message: `Live session ended: ${reason}` });
+      safeSend(this.ws, { type: 'error', code: 'UPSTREAM_CLOSED', message: 'The live session ended.' });
+      console.error('[live-proxy] giving up:', reason);
       return this.close();
     }
     this.reconnects += 1;
-    this.reconnecting = true;
-    const delay = Math.min(4000, 250 * 2 ** (this.reconnects - 1));
+    const delay = Math.min(4000, (this.deps.reconnectBaseMs ?? RECONNECT_BASE_MS) * 2 ** (this.reconnects - 1));
     safeSend(this.ws, { type: 'status', status: 'reconnecting' });
-    setTimeout(() => {
-      this.reconnecting = false;
+    this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
       if (!this.closing) void this.connectUpstream();
     }, delay);
   }
@@ -245,13 +280,10 @@ class LiveProxySession {
 
     if (msg.goAway) {
       // Server will drop us soon: reconnect now using the latest handle.
-      const old = this.upstream;
-      this.upstream = null;
-      try {
-        old?.close();
-      } catch {
-        /* ignore */
-      }
+      const { liveSince } = this;
+      this.dropUpstream();
+      this.liveSince = liveSince;
+      this.scheduleReconnect('go away');
       return;
     }
 
@@ -299,8 +331,7 @@ class LiveProxySession {
       functionResponses: live.map((r) => ({
         id: r.id,
         name: r.name,
-        response: r.response,
-        scheduling: FunctionResponseScheduling.WHEN_IDLE
+        response: r.response
       }))
     });
   }
@@ -308,14 +339,10 @@ class LiveProxySession {
   close() {
     if (this.closing) return;
     this.closing = true;
-    for (const resolve of this.hiResWaiters.values()) resolve(this.latestFrame);
+    // Nobody is waiting for the answer any more: do not spend a vision call on it.
+    for (const resolve of this.hiResWaiters.values()) resolve(null);
     this.hiResWaiters.clear();
-    try {
-      this.upstream?.close();
-    } catch {
-      /* ignore */
-    }
-    this.upstream = null;
+    this.dropUpstream();
     safeSend(this.ws, { type: 'status', status: 'closed' });
     if (this.ws.readyState === this.ws.OPEN) this.ws.close(1000, 'bye');
   }
@@ -326,8 +353,34 @@ class LiveProxySession {
  * @returns {WebSocketServer}
  */
 export function attachLiveProxy(server, deps, { path = '/api/live' } = {}) {
-  const wss = new WebSocketServer({ server, path, maxPayload: 4 * 1024 * 1024 });
+  // Browsers do not apply CORS to WebSockets, so ALLOWED_ORIGIN is checked here.
+  const origins = allowedOrigins(deps.config.allowedOrigin);
+  const wss = new WebSocketServer({
+    server,
+    path,
+    maxPayload: 4 * 1024 * 1024,
+    verifyClient: ({ origin }) => !origins || !origin || origins.includes(origin)
+  });
+
+  // Phones that lose signal never send a close: without this check their Gemini
+  // session would stay open (and billed) until Gemini ends it.
+  const heartbeat = setInterval(() => {
+    for (const ws of wss.clients) {
+      if (ws.missedPong) {
+        ws.terminate();
+        continue;
+      }
+      ws.missedPong = true;
+      ws.ping();
+    }
+  }, deps.heartbeatMs ?? HEARTBEAT_MS);
+  heartbeat.unref();
+  server.on('close', () => clearInterval(heartbeat));
+
   wss.on('connection', (ws) => {
+    ws.on('pong', () => {
+      ws.missedPong = false;
+    });
     const session = new LiveProxySession(ws, deps);
     ws.on('message', (data) => {
       Promise.resolve(session.handleClientMessage(data)).catch((err) => {
