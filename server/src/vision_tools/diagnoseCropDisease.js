@@ -19,11 +19,14 @@
  *   2. Otherwise -> Gemini vision with a structured, numeric-confidence schema.
  */
 
+import { createGenerator } from '../generate.js';
 import { normalizeCrop } from '../rag/knowledgeBase.js';
 import { isHealthyFinding } from './examination.js';
 
 /** A farmer is waiting on a live call: give up rather than hang the conversation. */
 const CLASSIFY_TIMEOUT_MS = 20000;
+/** Shorter per model, because a slow one is followed by a fallback. */
+const GEMINI_ATTEMPT_TIMEOUT_MS = 12000;
 
 export const VISION_RESULT_SCHEMA = {
   type: 'OBJECT',
@@ -57,8 +60,17 @@ function clamp01(n) {
   return Math.max(0, Math.min(1, x));
 }
 
-export async function classifyWithGemini({ ai, model, imageBase64, mimeType, cropType, symptomNotes }) {
-  const res = await ai.models.generateContent({
+export async function classifyWithGemini({
+  ai,
+  model,
+  generate = createGenerator(),
+  imageBase64,
+  mimeType,
+  cropType,
+  symptomNotes
+}) {
+  const { value, modelUsed } = await generate({
+    ai,
     model,
     contents: [
       {
@@ -69,15 +81,15 @@ export async function classifyWithGemini({ ai, model, imageBase64, mimeType, cro
         ]
       }
     ],
-    config: {
-      responseMimeType: 'application/json',
-      responseSchema: VISION_RESULT_SCHEMA,
-      temperature: 0,
-      httpOptions: { timeout: CLASSIFY_TIMEOUT_MS }
+    config: { responseMimeType: 'application/json', responseSchema: VISION_RESULT_SCHEMA, temperature: 0 },
+    timeoutMs: GEMINI_ATTEMPT_TIMEOUT_MS,
+    parse: (text) => {
+      const parsed = JSON.parse(text);
+      if (!parsed?.disease_name) throw new Error('The model returned an incomplete leaf result.');
+      return parsed;
     }
   });
-  const parsed = JSON.parse(res.text || '{}');
-  return { ...parsed, backend: `gemini:${model}` };
+  return { ...value, backend: `gemini:${modelUsed}` };
 }
 
 export async function classifyWithEndpoint({ url, apiKey, imageBase64, mimeType, cropType, fetchImpl = fetch }) {
